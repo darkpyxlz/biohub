@@ -328,7 +328,7 @@
   const root = () => document.getElementById('puzzle');
 
   CY.openPuzzle = function (def, onDone, onCancel) {
-    cur = { def, stage: 0, mistakes: 0, hints: 0, onDone, onCancel, sel: null };
+    cur = { def, stage: 0, mistakes: 0, hints: 0, onDone, onCancel, sel: null, t0: performance.now() };
     root().hidden = false;
     renderStage();
   };
@@ -394,9 +394,13 @@
     cur.stage++;
     if (cur.stage < cur.def.stages.length) { renderStage(); return; }
     const perfect = cur.mistakes === 0 && cur.hints === 0;
-    const res = { mistakes: cur.mistakes, hints: cur.hints, perfect };
+    const secs = (performance.now() - cur.t0) / 1000, par = cur.def.par || cur.def.stages.length * 15;
+    const fast = perfect && secs <= par;
+    const res = { mistakes: cur.mistakes, hints: cur.hints, perfect, fast, secs };
+    CY.sfx && CY.sfx(perfect ? 'done' : 'good');
     root().innerHTML = `<div class="pz-card done-card"><h2>${cur.def.icon} ${esc(cur.def.title)} complete!</h2>
-      <div class="big-result ${perfect ? 'c-good' : ''}">${perfect ? '★ Perfect — bonus yield!' : `${cur.mistakes} mistake${cur.mistakes === 1 ? '' : 's'}${cur.hints ? `, ${cur.hints} hint${cur.hints > 1 ? 's' : ''}` : ''}`}</div>
+      <div class="big-result ${perfect ? 'c-good' : ''}">${fast ? `⚡ Perfect &amp; speedy (${Math.round(secs)} s) — big bonus!` : perfect ? '★ Perfect — bonus yield!' : `${cur.mistakes} mistake${cur.mistakes === 1 ? '' : 's'}${cur.hints ? `, ${cur.hints} hint${cur.hints > 1 ? 's' : ''}` : ''}`}</div>
+      <div class="muted">${Math.round(secs)} s${perfect && !fast ? ` · finish within ${par} s for a speed bonus` : ''}</div>
       <p class="fact">🔬 ${esc(cur.def.fact || '')}</p>
       <div class="row center-row"><button class="btn primary" data-pz="collect">Collect</button></div></div>`;
     cur.result = res;
@@ -491,7 +495,7 @@
       if (cur.stage < cur.def.stages.length) nextStage();
     }
     cur.mistakes += mistakes;
-    cur.result.mistakes = cur.mistakes; cur.result.perfect = cur.mistakes === 0;
+    cur.result.mistakes = cur.mistakes; cur.result.perfect = cur.mistakes === 0; cur.result.fast = false;
     const cb = cur.onDone, r = cur.result; close(); cb && cb(r);
     return r;
   };

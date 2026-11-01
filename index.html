@@ -23,7 +23,16 @@
       <div class="cellgrid">
         <section class="panel col" id="p-proc"></section>
         <section class="panel stagepanel">
-          <div class="stage"><canvas id="cv"></canvas></div>
+          <div class="stage"><canvas id="cv"></canvas>
+            <div class="stage-ctl">
+              <button class="sbtn" data-act="zoomIn" data-tip="Zoom in (scroll or pinch)">＋</button>
+              <button class="sbtn" data-act="zoomOut" data-tip="Zoom out">－</button>
+              <button class="sbtn" data-act="zoomReset" data-tip="Reset view">⟲</button>
+              <button class="sbtn" id="btn-stain" data-act="stain" data-tip="Toggle fluorescence microscopy stain">🔦</button>
+            </div>
+            <div class="stage-hint"><span id="zoom-level">400×</span> · scroll to zoom · drag to pan · click things to inspect</div>
+            <div id="inspect" class="inspect" hidden></div>
+          </div>
           <div id="res-chips" class="chips"></div>
           <div id="status-tags" class="row wrap status"></div>
         </section>

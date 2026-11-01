@@ -40,8 +40,9 @@
       genes: Object.fromEntries(CY.GENES.map((g) => [g.id, 0])),
       alleles: [null, null, null], pending: null,
       quiz: { items: {}, stats: { rounds: 0, answered: 0, correct: 0, bestStreak: 0, perfect: 0 } },
-      totals: { time: 0, atp: 0, protein: 0, puzzles: 0, perfect: 0, mutagen: 0, insight: 0 },
-      opts: { news: true }, savedAt: Date.now(),
+      totals: { time: 0, atp: 0, protein: 0, puzzles: 0, perfect: 0, mutagen: 0, insight: 0, fast: 0, golden: 0 },
+      ach: {}, inspected: {}, maxZoom: 1, seenFluo: false,
+      opts: { news: true, sound: true, stain: 'normal' }, savedAt: Date.now(),
     };
   }
   function newRun(meta) {
@@ -51,9 +52,10 @@
       res: { atp: 25 + 20 * Math.min(meta.reps, 10), aa: 15, nuc: 15, mrna: Math.min(meta.reps, 3), protein: 6 * Math.min(meta.reps, 10) },
       b: { glut: 1, aat: 1, ent: 1, ribo: 1, mito: 0, receptor: 1, rer: 0, golgi: 0, perox: 0, lyso: 0 },
       resp: 0, lesions: [], virions: [], infections: [], signals: [],
-      buffs: { insulin: 0, egf: 0, ifn: 0, famine: 0, hypoxia: 0, bloom: 0 },
+      buffs: { insulin: 0, egf: 0, ifn: 0, famine: 0, hypoxia: 0, bloom: 0, frenzy: 0 },
+      golden: null,
       auto: Object.fromEntries(Object.keys(CY.AUTO_TEXT).map((k) => [k, 0])),
-      timers: { signal: 35, virus: meta.reps > 0 ? 200 : 330, event: 240 },
+      timers: { signal: 35, virus: meta.reps > 0 ? 200 : 330, event: 240, golden: 100, ach: 1 },
       flags: { translated: false, seenVirus: false },
       stats: { transcribed: 0, translated: 0, respired: 0, built: 0, signals: 0, repairs: 0, lesions: 0, viruses: 0, puzzles: 0, perfect: 0, atp: 0 },
     };
@@ -71,9 +73,10 @@
   }
   const am = (trait) => Math.max(0.1, 1 + allele(trait) / 100);
   const lineage = () => 1 + 0.12 * S.meta.reps;
+  const achMult = () => 1 + 0.02 * Object.keys(S.meta.ach || {}).length;
   const lesionPenalty = () => Math.max(0.5, 1 - 0.05 * S.lesions.length) * Math.max(0.6, 1 - 0.08 * S.infections.length);
-  function atpMult() { return lineage() * lesionPenalty() * am('atp') * (1 + 0.15 * geneLv('hexokinase')); }
-  function proteinMult() { return am('protein') * (1 + 0.15 * geneLv('codon')) * (S.buffs.egf > 0 ? 1.5 : 1) * lesionPenalty() * lineage(); }
+  function atpMult() { return lineage() * achMult() * lesionPenalty() * am('atp') * (1 + 0.15 * geneLv('hexokinase')); }
+  function proteinMult() { return am('protein') * (1 + 0.15 * geneLv('codon')) * (S.buffs.egf > 0 ? 1.5 : 1) * lesionPenalty() * lineage() * achMult(); }
   function capOf(id) {
     let c = CY.RES_BY_ID[id].cap;
     if (id === 'atp') c += 60 * S.b.mito;
@@ -87,8 +90,9 @@
     if (id === 'protein' && n > 0) S.meta.totals.protein += n;
   }
   function rates() {
-    const glyco = (0.25 + 0.35 * S.b.glut) * (S.buffs.insulin > 0 ? 2 : 1) * (S.buffs.famine > 0 ? 0.4 : 1);
-    const resp = S.resp > 0 && S.buffs.hypoxia <= 0 ? 2 * S.b.mito : 0;
+    const frenzy = S.buffs.frenzy > 0 ? 3 : 1;
+    const glyco = (0.25 + 0.35 * S.b.glut) * (S.buffs.insulin > 0 ? 2 : 1) * (S.buffs.famine > 0 ? 0.4 : 1) * frenzy;
+    const resp = S.resp > 0 && S.buffs.hypoxia <= 0 ? 2 * S.b.mito * frenzy : 0;
     const bloom = S.buffs.bloom > 0 ? 2 : 1;
     const drain = S.infections.length;
     return {
@@ -124,7 +128,7 @@
   const mrnaYield = () => 2 * (1 + 0.2 * geneLv('chromatin')) * am('mrna');
   const proteinYield = () => 5 * (1 + 0.5 * (S.b.ribo - 1)) * (1 + 0.3 * S.b.rer) * proteinMult();
   const respDur = () => 60 * am('resp');
-  const accuracy = (r) => (r.perfect ? 1.5 : Math.max(0.5, 1 - 0.1 * r.mistakes - 0.1 * r.hints));
+  const accuracy = (r) => (r.perfect ? (r.fast ? 1.8 : 1.5) : Math.max(0.5, 1 - 0.1 * r.mistakes - 0.1 * r.hints));
 
   function repReq() {
     const r = S.meta.reps;
@@ -158,8 +162,65 @@
     stepSignals(dt);
     stepViruses(dt);
     stepEvents(dt);
+    stepGolden(dt);
+    S.timers.ach -= dt;
+    if (S.timers.ach <= 0) { S.timers.ach = 1; checkAchievements(); }
     checkObjective();
   }
+
+  /* ---------- lucky vesicles (golden-cookie style bonus) ---------- */
+  function stepGolden(dt) {
+    if (S.golden) {
+      const g = S.golden; g.life -= dt; g.x += g.vx * dt; g.y += g.vy * dt;
+      const d = Math.hypot(g.x, g.y); if (d > 0.82) { g.vx *= -1; g.vy *= -1; }
+      if (g.life <= 0) S.golden = null;
+      return;
+    }
+    S.timers.golden -= dt;
+    if (S.timers.golden <= 0) {
+      S.timers.golden = rand(100, 200);
+      const a = rand(0, TAU), r = rand(0.45, 0.75);
+      S.golden = { x: Math.cos(a) * r, y: Math.sin(a) * r, vx: rand(-0.02, 0.02), vy: rand(-0.02, 0.02), life: 14 };
+    }
+  }
+  function catchGolden(x, y) {
+    S.golden = null; S.meta.totals.golden++;
+    spawnBurst(x, y, '#ffd54a', 30); CY.sfx('gold');
+    const pool = [['frenzy', 30], ['protein', 25], ['mrna', 15], ['cleanse', S.lesions.length || S.infections.length ? 18 : 0], ['auto', 10], ['mutagen', S.meta.reps ? 4 : 0]];
+    let tot = pool.reduce((a, p) => a + p[1], 0), r = Math.random() * tot, kind = 'frenzy';
+    for (const [k, w] of pool) { r -= w; if (r <= 0) { kind = k; break; } }
+    if (kind === 'frenzy') { S.buffs.frenzy = 30; toast('✨ <b>ATP frenzy!</b> Glycolysis and respiration ×3 for 30 s.', 'good'); }
+    else if (kind === 'protein') { const y = proteinYield() * 2; add('protein', y); toast(`✨ <b>Protein windfall!</b> +${fmt(y)} protein.`, 'good'); }
+    else if (kind === 'mrna') { add('mrna', 3); add('nuc', 15); toast('✨ <b>Transcription burst!</b> +3 mRNA, +15 nucleotides.', 'good'); }
+    else if (kind === 'cleanse') { const n = S.lesions.length + S.infections.length; S.lesions = []; S.infections = []; S.virions = []; toast(`✨ <b>Clean sweep!</b> ${n} lesions and infections cleared.`, 'good'); }
+    else if (kind === 'auto') { for (const k in S.auto) S.auto[k] = 1e6; if (S.b.mito) S.resp = Math.min(300, S.resp + 30); toast('✨ <b>Gene surge!</b> All automation fires at once.', 'good'); }
+    else if (kind === 'mutagen') { S.meta.mutagen += 1; S.meta.totals.mutagen += 1; toast('✨ <b>Lucky mutation!</b> +1 ☢ Mutagen.', 'good'); }
+    UI.dirty = true;
+  }
+
+  /* ---------- achievements ---------- */
+  function checkAchievements() {
+    for (const a of CY.ACHIEVEMENTS) {
+      if (S.meta.ach[a.id]) continue;
+      let ok = false; try { ok = a.done(S); } catch (e) { ok = false; }
+      if (ok) { S.meta.ach[a.id] = Date.now(); toast(`🏆 <b>Achievement:</b> ${a.icon} ${esc(a.name)} <small>(+2% production)</small>`, 'good'); CY.sfx('ach'); UI.dirty = true; }
+    }
+  }
+
+  /* ---------- sound ---------- */
+  let actx = null;
+  CY.sfx = (type) => {
+    if (!S || !S.meta.opts.sound) return;
+    try {
+      actx = actx || new (window.AudioContext || window.webkitAudioContext)();
+      const T = { good: [660, 0.08, 'sine'], bad: [170, 0.14, 'square'], done: [700, 0.22, 'sine'], gold: [880, 0.35, 'triangle'], ach: [600, 0.4, 'triangle'], click: [480, 0.04, 'sine'] }[type] || [480, 0.04, 'sine'];
+      const o = actx.createOscillator(), g = actx.createGain(), t0 = actx.currentTime;
+      o.type = T[2]; o.frequency.setValueAtTime(T[0], t0);
+      if (type === 'done' || type === 'gold' || type === 'ach') o.frequency.exponentialRampToValueAtTime(T[0] * 1.6, t0 + T[1]);
+      g.gain.setValueAtTime(type === 'bad' ? 0.03 : 0.06, t0); g.gain.exponentialRampToValueAtTime(0.0001, t0 + T[1]);
+      o.connect(g).connect(actx.destination); o.start(t0); o.stop(t0 + T[1] + 0.02);
+    } catch (e) { /* audio unavailable */ }
+  };
 
   /* ---------- automation (genes) ---------- */
   function stepAuto(dt) {
@@ -306,6 +367,7 @@
   function puzzleDone(r) {
     S.stats.puzzles++; S.meta.totals.puzzles++;
     if (r.perfect) { S.stats.perfect++; S.meta.totals.perfect++; }
+    if (r.fast) { S.meta.totals.fast++; toast('⚡ Speed bonus!', 'good'); }
     UI.dirty = true;
   }
   function runTranscribe() {
@@ -313,7 +375,7 @@
     if (!canAfford(c)) return toast('Not enough resources to transcribe.', 'bad');
     pay(c);
     CY.openPuzzle(CY.PUZZLES.transcribe(), (r) => {
-      puzzleDone(r); const y = mrnaYield() * (r.perfect ? 2 : 1);
+      puzzleDone(r); const y = mrnaYield() * (r.fast ? 2.5 : r.perfect ? 2 : 1);
       add('mrna', y); S.stats.transcribed++; toast(`📜 +${fmt(y)} mRNA${r.perfect ? ' (perfect: double!)' : ''}`, 'good');
     }, () => refund(c));
   }
@@ -435,22 +497,42 @@
   }
 
   /* =====================================================================
-     RENDERING (canvas)
+     RENDERING (canvas) — zoomable, pannable "microscope" view
      ===================================================================== */
-  let cv, ctx, W = 0, H = 0;
+  let cv, ctx, W = 0, H = 0, DPR = 1;
   const particles = [];
+  const cam = { x: 0, y: 0, z: 1 };
+  const ZMIN = 0.7, ZMAX = 5;
+  const PALS = {
+    normal: {
+      bg0: '#f4f8ff', bg1: '#e2eaf7', dust: 'rgba(59,95,184,0.08)', cyto0: '#fbfffe', cyto1: '#e4f3ee', mem: '#2f8f83', memBand: 'rgba(47,143,131,0.22)', memHead: '#3aa596',
+      nuc0: '#f1ecff', nuc1: '#d8cbf6', nucEdge: '#7f72c8', chrom: 'rgba(104,84,186,0.28)', chromLine: 'rgba(104,84,186,0.35)', nucleolus: '#b6a2ea', pore: '#e4f3ee',
+      mitoOut: '#f7c2b6', mitoMat: '#f39a88', mitoOn: '#f27b66', mitoEdge: '#b63c33', crista: '#c9483d', er: '#9db4ee', erLumen: '#dfe7fb', erRibo: '#3b5fb8',
+      golgi: '#efbe62', golgiLumen: '#fbe7bb', lyso: '#d7c0a4', lysoEdge: '#7d522b', lysoGran: '#7d522b', perox: '#c7ead2', peroxEdge: '#1f8a5b', peroxCore: '#4f9d6c',
+      ribo: '#3b5fb8', mt: 'rgba(110,130,180,0.20)', vesicle: '#9cc3e6', centriole: '#5a6aa0', text: '#1b2335', halo: 'rgba(255,255,255,0.85)', dna1: '#3b5fb8', dna2: '#d0467a',
+      virus: '#f2a7a2', virusEdge: '#b63c33', rna: '#c2413b', glow: false,
+    },
+    fluo: {
+      bg0: '#070a12', bg1: '#020306', dust: 'rgba(120,160,255,0.05)', cyto0: '#0c1322', cyto1: '#080d18', mem: 'rgba(120,255,210,0.75)', memBand: 'rgba(60,200,160,0.12)', memHead: '#6fffd2',
+      nuc0: '#1a2a9a', nuc1: '#0d176a', nucEdge: '#4a6cff', chrom: 'rgba(110,140,255,0.55)', chromLine: 'rgba(120,150,255,0.6)', nucleolus: '#0a1150', pore: '#0c1322',
+      mitoOut: '#7a0f24', mitoMat: '#d81e45', mitoOn: '#ff3b5c', mitoEdge: '#ff5c7a', crista: '#ff9aae', er: '#1fbf55', erLumen: '#0b3d1e', erRibo: '#7cffa4',
+      golgi: '#ffb000', golgiLumen: '#5a3c00', lyso: '#c2009f', lysoEdge: '#ff3fe0', lysoGran: '#ff9cf0', perox: '#007f99', peroxEdge: '#00e5ff', peroxCore: '#8ff4ff',
+      ribo: '#5cff95', mt: 'rgba(60,200,255,0.30)', vesicle: '#38d0ff', centriole: '#9fe8ff', text: '#e7ecfb', halo: 'rgba(0,0,0,0.75)', dna1: '#7d95ff', dna2: '#b9c6ff',
+      virus: '#fff36b', virusEdge: '#fff9b8', rna: '#fff36b', glow: true,
+    },
+  };
+  let P = PALS.normal;
+
   function setupCanvas() {
     cv = $('#cv'); ctx = cv.getContext('2d');
     new ResizeObserver(resize).observe(cv);
-    cv.addEventListener('click', onCanvasClick);
-    cv.addEventListener('mousemove', onCanvasMove);
-    cv.addEventListener('mouseleave', () => { UI.hover = null; hideTip(); });
+    setupCamera();
   }
   function resize() {
-    const r = cv.getBoundingClientRect(), d = window.devicePixelRatio || 1;
-    W = r.width; H = r.height; cv.width = Math.round(W * d); cv.height = Math.round(H * d); ctx.setTransform(d, 0, 0, d, 0, 0);
+    const r = cv.getBoundingClientRect(); DPR = window.devicePixelRatio || 1;
+    W = r.width; H = r.height; cv.width = Math.round(W * DPR); cv.height = Math.round(H * DPR);
   }
-  const G = { cx: 0, cy: 0, R: 0 };
+  const G = { cx: 0, cy: 0, R: 0, k: 1 };
   const polar = (a, d) => ({ x: G.cx + Math.cos(a) * d * G.R, y: G.cy + Math.sin(a) * d * G.R });
   const memR = (a, t) => 1 + 0.012 * Math.sin(6 * a + t * 0.8) + 0.008 * Math.sin(11 * a - t * 1.3);
   const posCache = {};
@@ -458,10 +540,11 @@
     const key = kind + i;
     if (!posCache[key]) {
       const seed = kind.split('').reduce((a, c) => a + c.charCodeAt(0), 0) * 13 + i * 7.31;
-      posCache[key] = { a: hash(seed) * TAU, d: 0.46 + hash(seed + 1.7) * 0.36, rot: hash(seed + 3.3) * TAU };
+      const ring = kind === 'golgi' ? [0.4, 0.5] : kind === 'ribo' ? [0.36, 0.86] : [0.44, 0.84];
+      posCache[key] = { a: hash(seed) * TAU, d: ring[0] + hash(seed + 1.7) * (ring[1] - ring[0]), rot: hash(seed + 3.3) * TAU, v: hash(seed + 5.1) };
     }
-    const p = posCache[key], t = performance.now() / 1000, w = 0.008 * Math.sin(t * 0.5 + p.rot * 3);
-    const q = polar(p.a + w, p.d + w); q.rot = p.rot + 0.05 * Math.sin(t * 0.3 + p.a); return q;
+    const p = posCache[key], t = performance.now() / 1000, w = 0.006 * Math.sin(t * 0.5 + p.rot * 3);
+    const q = polar(p.a + w, p.d + w); q.rot = p.rot + 0.06 * Math.sin(t * 0.3 + p.a); q.v = p.v; return q;
   }
   function membraneSlots(kind) {
     const n = Math.min(S.b[kind], 40), off = { glut: 0.05, aat: 0.31, ent: 0.45, receptor: 0.75 }[kind] || 0;
@@ -470,7 +553,116 @@
   function spawnBurst(x, y, color, n) {
     for (let i = 0; i < n; i++) { const a = rand(0, TAU), s = rand(20, 70); particles.push({ x, y, vx: Math.cos(a) * s, vy: Math.sin(a) * s, life: rand(0.5, 1), max: 1, color, r: rand(1.5, 3) }); }
   }
-  function hexPath(x, y, r) { ctx.beginPath(); for (let i = 0; i < 6; i++) { const a = i * TAU / 6; ctx.lineTo(x + Math.cos(a) * r, y + Math.sin(a) * r); } ctx.closePath(); }
+
+  /* ---------- camera ---------- */
+  const toWorld = (sx, sy) => ({ x: (sx - W / 2 - cam.x) / cam.z + W / 2, y: (sy - H / 2 - cam.y) / cam.z + H / 2 });
+  const toScreen = (x, y) => ({ x: (x - W / 2) * cam.z + W / 2 + cam.x, y: (y - H / 2) * cam.z + H / 2 + cam.y });
+  function clampCam() {
+    cam.z = clamp(cam.z, ZMIN, ZMAX);
+    const lim = (G.R || 200) * 1.15 * cam.z;
+    cam.x = clamp(cam.x, -lim, lim); cam.y = clamp(cam.y, -lim, lim);
+  }
+  function zoomAt(sx, sy, f) {
+    const w = toWorld(sx, sy);
+    cam.z = clamp(cam.z * f, ZMIN, ZMAX);
+    cam.x = sx - W / 2 - (w.x - W / 2) * cam.z; cam.y = sy - H / 2 - (w.y - H / 2) * cam.z;
+    clampCam();
+    if (S) S.meta.maxZoom = Math.max(S.meta.maxZoom || 1, cam.z);
+  }
+  CY.zoom = (f) => zoomAt(W / 2, H / 2, f);
+  CY.zoomReset = () => { cam.x = 0; cam.y = 0; cam.z = 1; };
+  const ptrs = new Map();
+  let drag = null, pinch = null;
+  function setupCamera() {
+    const pos = (e) => { const r = cv.getBoundingClientRect(); return { x: e.clientX - r.left, y: e.clientY - r.top }; };
+    cv.addEventListener('pointerdown', (e) => {
+      cv.setPointerCapture(e.pointerId);
+      const p = pos(e); ptrs.set(e.pointerId, p);
+      if (ptrs.size === 1) drag = { sx: p.x, sy: p.y, cx: cam.x, cy: cam.y, moved: false };
+      else if (ptrs.size === 2) { const [a, b] = [...ptrs.values()]; pinch = { d: Math.hypot(a.x - b.x, a.y - b.y) || 1, z: cam.z }; drag = null; }
+    });
+    cv.addEventListener('pointermove', (e) => {
+      const p = pos(e);
+      if (ptrs.has(e.pointerId)) ptrs.set(e.pointerId, p);
+      if (pinch && ptrs.size >= 2) {
+        const [a, b] = [...ptrs.values()], d = Math.hypot(a.x - b.x, a.y - b.y);
+        zoomAt((a.x + b.x) / 2, (a.y + b.y) / 2, (pinch.z * d / pinch.d) / cam.z); hideTip(); return;
+      }
+      if (drag) {
+        const dx = p.x - drag.sx, dy = p.y - drag.sy;
+        if (!drag.moved && Math.hypot(dx, dy) > 5) drag.moved = true;
+        if (drag.moved) { cam.x = drag.cx + dx; cam.y = drag.cy + dy; clampCam(); cv.style.cursor = 'grabbing'; hideTip(); }
+        return;
+      }
+      hover(p.x, p.y, e.clientX, e.clientY);
+    });
+    const end = (e) => {
+      ptrs.delete(e.pointerId);
+      if (pinch && ptrs.size < 2) { pinch = null; const rest = [...ptrs.values()][0]; drag = rest ? { sx: rest.x, sy: rest.y, cx: cam.x, cy: cam.y, moved: true } : null; return; }
+      if (drag && ptrs.size === 0) { const p = pos(e); if (!drag.moved) canvasClick(p.x, p.y); drag = null; cv.style.cursor = ''; }
+    };
+    cv.addEventListener('pointerup', end);
+    cv.addEventListener('pointercancel', (e) => { ptrs.delete(e.pointerId); drag = null; pinch = null; });
+    cv.addEventListener('wheel', (e) => { e.preventDefault(); const p = pos(e); zoomAt(p.x, p.y, Math.exp(-e.deltaY * 0.0015)); }, { passive: false });
+    cv.addEventListener('dblclick', (e) => { const p = pos(e); zoomAt(p.x, p.y, 1.8); });
+    cv.addEventListener('mouseleave', () => { UI.hover = null; hideTip(); });
+  }
+
+  /* ---------- drawing helpers ---------- */
+  function hexPath(x, y, r, rot = 0) { ctx.beginPath(); for (let i = 0; i < 6; i++) { const a = rot + i * TAU / 6; ctx.lineTo(x + Math.cos(a) * r, y + Math.sin(a) * r); } ctx.closePath(); }
+  function capsule(x, y, w, h) { const r = h / 2; ctx.beginPath(); ctx.moveTo(x + r, y); ctx.lineTo(x + w - r, y); ctx.arc(x + w - r, y + r, r, -Math.PI / 2, Math.PI / 2); ctx.lineTo(x + r, y + h); ctx.arc(x + r, y + r, r, Math.PI / 2, Math.PI * 1.5); ctx.closePath(); }
+  function glow(color, blur) { if (P.glow) { ctx.shadowColor = color; ctx.shadowBlur = blur; } }
+  function noGlow() { ctx.shadowBlur = 0; }
+  function cellPath(off, t) {
+    ctx.beginPath();
+    for (let i = 0; i <= 160; i++) { const a = i / 160 * TAU, rr = G.R * memR(a, t) + off; ctx.lineTo(G.cx + Math.cos(a) * rr, G.cy + Math.sin(a) * rr); }
+    ctx.closePath();
+  }
+  const visible = (x, y, pad = 30) => { const s = toScreen(x, y); return s.x > -pad && s.y > -pad && s.x < W + pad && s.y < H + pad; };
+  const labels = [];
+  function label(x, y, text) { if (cam.z >= 1.9) labels.push({ x, y, text }); }
+  function hit(h) { UI.hits.push(h); }
+  // quadratic bezier point
+  const qb = (a, c, b, u) => ({ x: (1 - u) * (1 - u) * a.x + 2 * (1 - u) * u * c.x + u * u * b.x, y: (1 - u) * (1 - u) * a.y + 2 * (1 - u) * u * c.y + u * u * b.y });
+
+  function drawMito(p, i, on, t) {
+    const k = G.k, len = (30 + p.v * 14) * k, wid = (12 + p.v * 3) * k;
+    ctx.save(); ctx.translate(p.x, p.y); ctx.rotate(p.rot);
+    glow(P.mitoOn, on ? 14 : 4);
+    capsule(-len / 2, -wid / 2, len, wid); ctx.fillStyle = P.mitoOut; ctx.fill();
+    if (on && !P.glow) { ctx.shadowColor = P.mitoOn; ctx.shadowBlur = 8 + 4 * Math.sin(t * 4 + i); ctx.fill(); }
+    noGlow();
+    ctx.lineWidth = 1.2 * k; ctx.strokeStyle = P.mitoEdge; ctx.stroke();
+    const ins = 2.2 * k;
+    capsule(-len / 2 + ins, -wid / 2 + ins, len - 2 * ins, wid - 2 * ins); ctx.fillStyle = on ? P.mitoOn : P.mitoMat; ctx.fill();
+    ctx.lineWidth = 0.8 * k; ctx.strokeStyle = P.mitoEdge; ctx.stroke();
+    // cristae: folds of the inner membrane reaching in from alternating sides
+    ctx.strokeStyle = P.crista; ctx.lineWidth = 1.5 * k; ctx.lineCap = 'round';
+    const top = -wid / 2 + ins, bot = wid / 2 - ins, step = wid * 0.42;
+    let side = 0;
+    for (let x = -len / 2 + wid * 0.55; x < len / 2 - wid * 0.5; x += step, side ^= 1) {
+      const y0 = side ? bot : top, y1 = y0 + (side ? -1 : 1) * (wid - 2 * ins) * 0.62;
+      ctx.beginPath(); ctx.moveTo(x, y0); ctx.quadraticCurveTo(x + 1.5 * k, (y0 + y1) / 2, x, y1); ctx.stroke();
+    }
+    ctx.lineCap = 'butt';
+    if (cam.z > 1.6) { ctx.fillStyle = P.mitoEdge; for (let j = 0; j < 4; j++) { ctx.beginPath(); ctx.arc((hash(i * 9 + j) - 0.5) * len * 0.7, (hash(i * 7 + j) - 0.5) * wid * 0.5, 0.8 * k, 0, TAU); ctx.fill(); } }
+    ctx.restore();
+  }
+  function drawGolgi(p) {
+    const k = G.k;
+    ctx.save(); ctx.translate(p.x, p.y); ctx.rotate(p.rot);
+    glow(P.golgi, 10);
+    for (let j = 0; j < 5; j++) {
+      const r = (14 + j * 3.6) * k, span = 1.25 - j * 0.12;
+      ctx.beginPath(); ctx.arc(0, 18 * k, r, -Math.PI / 2 - span / 2, -Math.PI / 2 + span / 2);
+      ctx.strokeStyle = P.golgi; ctx.lineWidth = 2.8 * k; ctx.lineCap = 'round'; ctx.stroke();
+      ctx.strokeStyle = P.golgiLumen; ctx.lineWidth = 0.9 * k; ctx.stroke();
+      for (const s of [-1, 1]) { const a = -Math.PI / 2 + s * span / 2; ctx.beginPath(); ctx.arc(Math.cos(a) * r, 18 * k + Math.sin(a) * r, 2 * k, 0, TAU); ctx.fillStyle = P.golgi; ctx.fill(); }
+    }
+    for (let j = 0; j < 4; j++) { const a = -Math.PI / 2 + (j - 1.5) * 0.35; ctx.beginPath(); ctx.arc(Math.cos(a) * 36 * k, 18 * k + Math.sin(a) * 36 * k, 1.9 * k, 0, TAU); ctx.fillStyle = P.golgi; ctx.fill(); }
+    noGlow(); ctx.lineCap = 'butt';
+    ctx.restore();
+  }
 
   let lastFrame = performance.now();
   function render() {
@@ -479,133 +671,236 @@
     if (UI.tab !== 'cell') return;
     if (!W) resize();
     if (!W) return;
-    G.cx = W / 2; G.cy = H / 2; G.R = Math.min(W, H) * 0.4;
-    const { cx, cy, R } = G;
-    UI.hits = [];
-    // background
-    const bg = ctx.createRadialGradient(cx, cy, R * 0.6, cx, cy, Math.max(W, H) * 0.75);
-    bg.addColorStop(0, '#f4f8ff'); bg.addColorStop(1, S.buffs.famine > 0 ? '#f6efe2' : S.buffs.hypoxia > 0 ? '#ece9f6' : '#e4ecf8');
+    P = PALS[S.meta.opts.stain] || PALS.normal;
+    G.cx = W / 2; G.cy = H / 2; G.R = Math.min(W, H) * 0.4; G.k = G.R / 250;
+    const { cx, cy, R, k } = G, z = cam.z;
+    UI.hits = []; labels.length = 0;
+    // ---- background (screen space)
+    ctx.setTransform(DPR, 0, 0, DPR, 0, 0);
+    const bg = ctx.createRadialGradient(W / 2 + cam.x, H / 2 + cam.y, R * 0.6 * z, W / 2, H / 2, Math.max(W, H) * 0.8);
+    bg.addColorStop(0, P.bg0); bg.addColorStop(1, S.buffs.famine > 0 && !P.glow ? '#f6efe2' : S.buffs.hypoxia > 0 && !P.glow ? '#ece9f6' : P.bg1);
     ctx.fillStyle = bg; ctx.fillRect(0, 0, W, H);
-    for (let i = 0; i < 40; i++) {
-      const x = (hash(i) * W + t * 4 * (0.5 + hash(i + 9))) % W, y = (hash(i + 3) * H + Math.sin(t * 0.3 + i) * 8);
-      ctx.fillStyle = 'rgba(59,95,184,0.08)'; ctx.beginPath(); ctx.arc(x, y, 1 + hash(i + 5) * 2, 0, TAU); ctx.fill();
+    // ---- world space
+    ctx.setTransform(DPR * z, 0, 0, DPR * z, DPR * (W / 2 + cam.x - W / 2 * z), DPR * (H / 2 + cam.y - H / 2 * z));
+    for (let i = 0; i < 50; i++) {
+      const x = (hash(i) * W * 1.6 - W * 0.3 + t * 3 * (0.5 + hash(i + 9))) % (W * 1.6) - W * 0.3, y = hash(i + 3) * H * 1.6 - H * 0.3 + Math.sin(t * 0.3 + i) * 8;
+      ctx.fillStyle = P.dust; ctx.beginPath(); ctx.arc(x, y, (1 + hash(i + 5) * 2) * k, 0, TAU); ctx.fill();
     }
-    // cell body
-    ctx.beginPath();
-    for (let i = 0; i <= 120; i++) { const a = i / 120 * TAU, rr = R * memR(a, t); ctx.lineTo(cx + Math.cos(a) * rr, cy + Math.sin(a) * rr); }
-    ctx.closePath();
+    // ---- cytoplasm
+    cellPath(0, t);
     const cg = ctx.createRadialGradient(cx - R * 0.2, cy - R * 0.2, R * 0.1, cx, cy, R);
-    cg.addColorStop(0, '#fbfffe'); cg.addColorStop(1, '#e2f4ef');
-    ctx.fillStyle = cg; ctx.shadowColor = 'rgba(30,60,110,.15)'; ctx.shadowBlur = 24; ctx.fill(); ctx.shadowBlur = 0;
-    ctx.lineWidth = 6; ctx.strokeStyle = 'rgba(47,143,131,.25)'; ctx.stroke();
-    ctx.lineWidth = 1.6; ctx.strokeStyle = '#2f8f83'; ctx.stroke();
-    // ER / Golgi membranes around the nucleus
+    cg.addColorStop(0, P.cyto0); cg.addColorStop(1, P.cyto1);
+    ctx.fillStyle = cg; if (!P.glow) { ctx.shadowColor = 'rgba(30,60,110,.16)'; ctx.shadowBlur = 26; } ctx.fill(); noGlow();
+    hit({ x: cx, y: cy, r: R, low: 1, tip: '<b>Cytoplasm</b> — cytosol packed with proteins, ribosomes and organelles.' });
     const nR = R * 0.27;
-    for (let k = 0; k < Math.min(S.b.rer, 6); k++) {
-      const rr = nR + 12 + k * 8, a0 = hash(k * 9.1) * TAU, span = 1.5 + hash(k * 2.3) * 1.5;
-      ctx.beginPath();
-      for (let i = 0; i <= 40; i++) { const a = a0 + span * i / 40, w = rr + 3 * Math.sin(i * 1.3 + t); ctx.lineTo(cx + Math.cos(a) * w, cy + Math.sin(a) * w); }
-      ctx.strokeStyle = 'rgba(59,95,184,.45)'; ctx.lineWidth = 3.5; ctx.stroke();
-      ctx.fillStyle = '#3b5fb8';
-      for (let i = 0; i <= 40; i += 4) { const a = a0 + span * i / 40, w = rr + 3 * Math.sin(i * 1.3 + t) + 3; ctx.beginPath(); ctx.arc(cx + Math.cos(a) * w, cy + Math.sin(a) * w, 1.2, 0, TAU); ctx.fill(); }
+    // ---- cytoskeleton: microtubules from the centrosome
+    const ca = -0.85, cpos = { x: cx + Math.cos(ca) * nR * 1.32, y: cy + Math.sin(ca) * nR * 1.32 };
+    const mts = [];
+    for (let i = 0; i < 22; i++) {
+      const a = i / 22 * TAU + hash(i) * 0.15, end = polar(a, 0.9 + hash(i + 2) * 0.06);
+      const ctl = { x: (cpos.x + end.x) / 2 + (hash(i + 4) - 0.5) * R * 0.35, y: (cpos.y + end.y) / 2 + (hash(i + 6) - 0.5) * R * 0.35 };
+      mts.push([cpos, ctl, end]);
+      ctx.beginPath(); ctx.moveTo(cpos.x, cpos.y); ctx.quadraticCurveTo(ctl.x, ctl.y, end.x, end.y);
+      ctx.strokeStyle = P.mt; ctx.lineWidth = 1.2 * k / Math.sqrt(z); ctx.stroke();
     }
-    if (S.b.rer) UI.hits.push({ x: cx + nR + 16, y: cy, r: 12, tip: `<b>Rough ER ×${S.b.rer}</b> — ribosome-studded membranes.` });
-    // nucleus
+    hit({ x: mts[5][1].x, y: mts[5][1].y, r: 8 * k, info: 'mt', tip: '<b>Microtubule</b> — track for motor proteins.' });
+    // ---- rough ER sheets around the nucleus
+    for (let j = 0; j < Math.min(S.b.rer, 7); j++) {
+      const rr = nR + (13 + j * 10) * k, a0 = hash(j * 9.1) * TAU, span = 1.3 + hash(j * 2.3) * 1.4;
+      const pts = [];
+      for (let i = 0; i <= 44; i++) { const a = a0 + span * i / 44, w = rr + 3 * k * Math.sin(i * 0.9 + t * 0.7 + j); pts.push({ x: cx + Math.cos(a) * w, y: cy + Math.sin(a) * w, a }); }
+      ctx.beginPath(); pts.forEach((q, i) => (i ? ctx.lineTo(q.x, q.y) : ctx.moveTo(q.x, q.y)));
+      glow(P.er, 10); ctx.strokeStyle = P.er; ctx.lineWidth = 6 * k; ctx.lineCap = 'round'; ctx.stroke(); noGlow();
+      ctx.strokeStyle = P.erLumen; ctx.lineWidth = 2.2 * k; ctx.stroke(); ctx.lineCap = 'butt';
+      ctx.fillStyle = P.erRibo;
+      for (let i = 1; i < pts.length; i += 2) for (const s of [-1, 1]) { const q = pts[i]; ctx.beginPath(); ctx.arc(q.x + Math.cos(q.a) * s * 4.2 * k, q.y + Math.sin(q.a) * s * 4.2 * k, 1.2 * k, 0, TAU); ctx.fill(); }
+      const mid = pts[22]; hit({ x: mid.x, y: mid.y, r: 9 * k, info: 'rer', tip: '<b>Rough ER</b> — ribosome-studded sheets.' });
+      if (j === 0) label(mid.x, mid.y - 9 * k, 'Rough ER');
+    }
+    // ---- nucleus
     ctx.beginPath(); ctx.arc(cx, cy, nR, 0, TAU);
     const ng = ctx.createRadialGradient(cx - nR * 0.3, cy - nR * 0.3, 2, cx, cy, nR);
-    ng.addColorStop(0, '#f3efff'); ng.addColorStop(1, '#ddd3fb');
-    ctx.fillStyle = ng; ctx.fill(); ctx.lineWidth = 2; ctx.strokeStyle = '#8a7fd0'; ctx.stroke();
-    ctx.fillStyle = '#8a7fd0';
-    for (let i = 0; i < 16; i++) { const a = i / 16 * TAU; ctx.beginPath(); ctx.arc(cx + Math.cos(a) * nR, cy + Math.sin(a) * nR, 1.6, 0, TAU); ctx.fill(); }
-    ctx.beginPath(); ctx.arc(cx + nR * 0.38, cy + nR * 0.45, nR * 0.16, 0, TAU); ctx.fillStyle = '#c6b8f2'; ctx.fill();
+    ng.addColorStop(0, P.nuc0); ng.addColorStop(1, P.nuc1);
+    glow(P.nucEdge, 22); ctx.fillStyle = ng; ctx.fill(); noGlow();
+    ctx.save(); ctx.beginPath(); ctx.arc(cx, cy, nR - 2 * k, 0, TAU); ctx.clip();
+    ctx.fillStyle = P.chrom; // heterochromatin hugging the envelope
+    for (let i = 0; i < 30; i++) { const a = i / 30 * TAU + hash(i) * 0.2, r = nR - (5 + hash(i + 1) * 7) * k; ctx.beginPath(); ctx.arc(cx + Math.cos(a) * r, cy + Math.sin(a) * r, (4 + hash(i + 2) * 5) * k, 0, TAU); ctx.fill(); }
+    ctx.strokeStyle = P.chromLine; ctx.lineWidth = 1.1 * k; // euchromatin threads
+    for (let i = 0; i < 9; i++) {
+      const p0 = { x: cx + (hash(i + 20) - 0.5) * nR * 1.4, y: cy + (hash(i + 21) - 0.5) * nR * 1.4 };
+      ctx.beginPath(); ctx.moveTo(p0.x, p0.y);
+      for (let j = 0; j < 3; j++) ctx.quadraticCurveTo(cx + (hash(i * 5 + j + 30) - 0.5) * nR * 1.5, cy + (hash(i * 5 + j + 40) - 0.5) * nR * 1.5, cx + (hash(i * 5 + j + 50) - 0.5) * nR * 1.4, cy + (hash(i * 5 + j + 60) - 0.5) * nR * 1.4);
+      ctx.stroke();
+    }
+    ctx.restore();
+    const nl = { x: cx + nR * 0.36, y: cy + nR * 0.4 };
+    ctx.beginPath(); ctx.arc(nl.x, nl.y, nR * 0.2, 0, TAU); ctx.fillStyle = P.nucleolus; ctx.fill();
+    ctx.fillStyle = P.chromLine; for (let i = 0; i < 14; i++) { ctx.beginPath(); ctx.arc(nl.x + (hash(i + 70) - 0.5) * nR * 0.3, nl.y + (hash(i + 80) - 0.5) * nR * 0.3, 1.1 * k, 0, TAU); ctx.fill(); }
+    hit({ x: nl.x, y: nl.y, r: nR * 0.2, info: 'nucleolus', tip: '<b>Nucleolus</b> — ribosome factory.' }); label(nl.x, nl.y + nR * 0.2 + 8 * k, 'Nucleolus');
+    // double envelope with pores
+    ctx.strokeStyle = P.nucEdge; ctx.lineWidth = 1.6 * k; ctx.beginPath(); ctx.arc(cx, cy, nR, 0, TAU); ctx.stroke();
+    ctx.lineWidth = 1 * k; ctx.beginPath(); ctx.arc(cx, cy, nR - 3 * k, 0, TAU); ctx.stroke();
+    for (let i = 0; i < 22; i++) {
+      const a = i / 22 * TAU + 0.1, px = cx + Math.cos(a) * (nR - 1.5 * k), py = cy + Math.sin(a) * (nR - 1.5 * k);
+      ctx.save(); ctx.translate(px, py); ctx.rotate(a);
+      ctx.fillStyle = P.pore; ctx.fillRect(-2.5 * k, -1.6 * k, 5 * k, 3.2 * k);
+      ctx.fillStyle = P.nucEdge; ctx.fillRect(-2.5 * k, -2.4 * k, 1.3 * k, 4.8 * k); ctx.fillRect(1.2 * k, -2.4 * k, 1.3 * k, 4.8 * k);
+      ctx.restore();
+    }
+    // the gene being read, with any DNA lesions
+    const gx0 = cx - nR * 0.55, gx1 = cx + nR * 0.2, gy = cy - nR * 0.2;
     for (let s = 0; s < 2; s++) {
       ctx.beginPath();
-      for (let i = 0; i <= 60; i++) { const u = i / 60; ctx.lineTo(cx - nR * 0.75 + u * nR * 1.5, cy + Math.sin(u * 14 + t * 1.2 + s * Math.PI) * nR * 0.1); }
-      ctx.strokeStyle = s ? '#d0467a' : '#3b5fb8'; ctx.lineWidth = 2.2; ctx.stroke();
+      for (let i = 0; i <= 50; i++) { const u = i / 50; ctx.lineTo(gx0 + u * (gx1 - gx0), gy + Math.sin(u * 12 + t * 1.2 + s * Math.PI) * nR * 0.07); }
+      ctx.strokeStyle = s ? P.dna2 : P.dna1; ctx.lineWidth = 1.8 * k; ctx.stroke();
     }
-    UI.hits.push({ x: cx, y: cy, r: nR, low: true, tip: `<b>Nucleus</b> — your genome. ${S.lesions.length} lesion(s).` });
+    hit({ x: cx, y: cy, r: nR, low: 2, info: 'nucleus', tip: `<b>Nucleus</b> — your genome. ${S.lesions.length} lesion(s). Click to inspect.` });
+    hit({ x: (gx0 + gx1) / 2, y: gy, r: 10 * k, info: 'chromatin', tip: '<b>Chromatin</b> — an active gene being transcribed.' });
+    label(cx, cy - nR - 10 * k, 'Nucleus');
     for (const L of S.lesions) {
-      const x = cx - nR * 0.75 + L.u * nR * 1.5, y = cy + Math.sin(L.u * 14 + t * 1.2 + L.side * Math.PI) * nR * 0.1;
-      const col = CY.LESIONS[L.type].color, pr = 5 + 1.5 * Math.sin(t * 5);
-      ctx.beginPath(); ctx.arc(x, y, pr + 5, 0, TAU); ctx.fillStyle = col + '33'; ctx.fill();
-      ctx.beginPath(); ctx.arc(x, y, pr, 0, TAU); ctx.fillStyle = col; ctx.fill();
-      UI.hits.push({ x, y, r: 12, act: 'repair', tip: `<b>${CY.LESIONS[L.type].name}</b> — click to repair.` });
+      const x = gx0 + L.u * (gx1 - gx0), y = gy + Math.sin(L.u * 12 + t * 1.2 + L.side * Math.PI) * nR * 0.07;
+      const col = CY.LESIONS[L.type].color, pr = (4.5 + 1.5 * Math.sin(t * 5)) * k;
+      ctx.beginPath(); ctx.arc(x, y, pr + 5 * k, 0, TAU); ctx.fillStyle = col + '44'; ctx.fill();
+      glow(col, 12); ctx.beginPath(); ctx.arc(x, y, pr, 0, TAU); ctx.fillStyle = col; ctx.fill(); noGlow();
+      hit({ x, y, r: 11 * k, act: 'repair', tip: `<b>${CY.LESIONS[L.type].name}</b> — click to repair.` });
     }
-    // organelles
+    // ---- centrosome
+    ctx.save(); ctx.translate(cpos.x, cpos.y);
+    ctx.beginPath(); ctx.arc(0, 0, 9 * k, 0, TAU); ctx.fillStyle = P.mt; ctx.fill();
+    ctx.fillStyle = P.centriole; ctx.fillRect(-5 * k, -1.8 * k, 10 * k, 3.6 * k); ctx.fillRect(-1.8 * k, -5 * k, 3.6 * k, 10 * k);
+    ctx.restore();
+    hit({ x: cpos.x, y: cpos.y, r: 9 * k, info: 'centrosome', tip: '<b>Centrosome</b> — organises microtubules.' }); label(cpos.x, cpos.y - 13 * k, 'Centrosome');
+    // ---- organelles
     const respiring = S.resp > 0 && S.buffs.hypoxia <= 0;
-    for (let i = 0; i < Math.min(S.b.golgi, 12); i++) {
-      const p = organellePos('golgi', i); ctx.save(); ctx.translate(p.x, p.y); ctx.rotate(p.rot);
-      for (let j = 0; j < 4; j++) { ctx.beginPath(); ctx.ellipse(0, j * 4 - 6, 14 - j * 1.5, 2.2, 0, 0, TAU); ctx.fillStyle = '#e8b45c'; ctx.fill(); }
-      ctx.restore(); UI.hits.push({ x: p.x, y: p.y, r: 14, tip: '<b>Golgi apparatus</b> — sorts and ships proteins.' });
+    for (let i = 0; i < Math.min(S.b.golgi, 10); i++) {
+      const p = organellePos('golgi', i); if (!visible(p.x, p.y)) continue;
+      drawGolgi(p); hit({ x: p.x, y: p.y, r: 16 * k, info: 'golgi', tip: '<b>Golgi apparatus</b> — sorts and ships proteins.' });
+      if (i === 0) label(p.x, p.y - 18 * k, 'Golgi');
     }
     for (let i = 0; i < Math.min(S.b.mito, 30); i++) {
-      const p = organellePos('mito', i); ctx.save(); ctx.translate(p.x, p.y); ctx.rotate(p.rot);
-      ctx.beginPath(); ctx.ellipse(0, 0, 16, 8, 0, 0, TAU);
-      ctx.fillStyle = respiring ? '#f08a7a' : '#f3c8c0'; if (respiring) { ctx.shadowColor = '#f08a7a'; ctx.shadowBlur = 10 + 4 * Math.sin(t * 4 + i); }
-      ctx.fill(); ctx.shadowBlur = 0; ctx.strokeStyle = '#c2413b'; ctx.lineWidth = 1.2; ctx.stroke();
-      ctx.beginPath(); for (let j = -12; j <= 12; j += 4) { ctx.moveTo(j, -6); ctx.quadraticCurveTo(j + 2, 0, j, 6); } ctx.strokeStyle = 'rgba(194,65,59,.5)'; ctx.lineWidth = 1; ctx.stroke();
-      ctx.restore();
-      UI.hits.push({ x: p.x, y: p.y, r: 15, act: respiring ? null : 'respire', tip: `<b>Mitochondrion</b> — ${respiring ? 'respiring.' : 'idle. Click to run the ETC.'}` });
+      const p = organellePos('mito', i); if (!visible(p.x, p.y)) continue;
+      drawMito(p, i, respiring, t);
+      hit({ x: p.x, y: p.y, r: 16 * k, act: respiring ? null : 'respire', info: 'mito', tip: `<b>Mitochondrion</b> — ${respiring ? 'respiring. Click to inspect.' : 'idle. Click to run the ETC.'}` });
+      if (i === 0) label(p.x, p.y - 14 * k, 'Mitochondrion');
     }
-    const blob = (kind, fill, stroke, r, name) => {
-      for (let i = 0; i < Math.min(S.b[kind], 20); i++) {
-        const p = organellePos(kind, i); ctx.beginPath(); ctx.arc(p.x, p.y, r, 0, TAU); ctx.fillStyle = fill; ctx.fill(); ctx.strokeStyle = stroke; ctx.lineWidth = 1.2; ctx.stroke();
-        UI.hits.push({ x: p.x, y: p.y, r: r + 2, tip: name });
+    for (let i = 0; i < Math.min(S.b.lyso, 20); i++) {
+      const p = organellePos('lyso', i), r = (6.5 + p.v * 3) * k; if (!visible(p.x, p.y)) continue;
+      glow(P.lysoEdge, 12); ctx.beginPath(); ctx.arc(p.x, p.y, r, 0, TAU); ctx.fillStyle = P.lyso; ctx.fill(); noGlow();
+      ctx.strokeStyle = P.lysoEdge; ctx.lineWidth = 1.1 * k; ctx.stroke();
+      ctx.fillStyle = P.lysoGran; for (let j = 0; j < 6; j++) { ctx.beginPath(); ctx.arc(p.x + (hash(i * 11 + j) - 0.5) * r * 1.1, p.y + (hash(i * 13 + j) - 0.5) * r * 1.1, (0.7 + hash(i + j) * 1.3) * k, 0, TAU); ctx.fill(); }
+      hit({ x: p.x, y: p.y, r: r + 3, info: 'lyso', tip: '<b>Lysosome</b> — digests viruses.' }); if (i === 0) label(p.x, p.y - r - 6 * k, 'Lysosome');
+    }
+    for (let i = 0; i < Math.min(S.b.perox, 20); i++) {
+      const p = organellePos('perox', i), r = (5.5 + p.v * 2) * k; if (!visible(p.x, p.y)) continue;
+      glow(P.peroxEdge, 12); ctx.beginPath(); ctx.arc(p.x, p.y, r, 0, TAU); ctx.fillStyle = P.perox; ctx.fill(); noGlow();
+      ctx.strokeStyle = P.peroxEdge; ctx.lineWidth = 1.1 * k; ctx.stroke();
+      ctx.save(); ctx.translate(p.x, p.y); ctx.rotate(p.rot); ctx.fillStyle = P.peroxCore; ctx.fillRect(-r * 0.4, -r * 0.4, r * 0.8, r * 0.8); ctx.restore();
+      hit({ x: p.x, y: p.y, r: r + 3, info: 'perox', tip: '<b>Peroxisome</b> — catalase removes H₂O₂.' }); if (i === 0) label(p.x, p.y - r - 6 * k, 'Peroxisome');
+    }
+    // polysomes: spirals of ribosomes on an mRNA
+    for (let i = 0; i < Math.min(S.b.ribo, 40); i++) {
+      const p = organellePos('ribo', i); if (!visible(p.x, p.y)) continue;
+      ctx.fillStyle = P.ribo; glow(P.ribo, 6);
+      for (let j = 0; j < 6; j++) { const a = p.rot + j * 1.05, rr = (2 + j * 1.4) * k; ctx.beginPath(); ctx.arc(p.x + Math.cos(a) * rr, p.y + Math.sin(a) * rr, 1.7 * k, 0, TAU); ctx.fill(); }
+      noGlow();
+      hit({ x: p.x, y: p.y, r: 9 * k, info: 'ribo', tip: `<b>Polysome</b> — ribosomes translating one mRNA. ${S.b.ribo} in total.` });
+      if (i === 0) label(p.x, p.y - 11 * k, 'Polysome');
+    }
+    // vesicles riding microtubules
+    for (let i = 0; i < 6 + Math.min(S.b.golgi * 2, 8); i++) {
+      const m = mts[(i * 7) % mts.length], u = ((t * 0.04 * (0.6 + hash(i + 90))) + hash(i + 91)) % 1, uu = i % 2 ? u : 1 - u;
+      const q = qb(m[0], m[1], m[2], 0.15 + uu * 0.75);
+      glow(P.vesicle, 8); ctx.beginPath(); ctx.arc(q.x, q.y, 2.6 * k, 0, TAU); ctx.fillStyle = P.vesicle; ctx.fill(); noGlow();
+      ctx.strokeStyle = P.mem; ctx.lineWidth = 0.6 * k; ctx.stroke();
+      if (i === 0) hit({ x: q.x, y: q.y, r: 6 * k, info: 'vesicle', tip: '<b>Vesicle</b> — cargo on the move.' });
+    }
+    // ---- infections (viral RNA + assembling capsids)
+    for (const inf of S.infections) {
+      const x = cx + inf.x * R, y = cy + inf.y * R;
+      ctx.beginPath(); for (let i = 0; i <= 24; i++) { const u = i / 24; ctx.lineTo(x - 13 * k + u * 26 * k, y + Math.sin(u * 12 + t * 4 + inf.wob) * 4 * k); }
+      glow(P.rna, 12); ctx.strokeStyle = P.rna; ctx.lineWidth = 2.4 * k; ctx.stroke(); noGlow();
+      const n = Math.floor(inf.t / 60 * 4);
+      for (let j = 0; j < n; j++) { hexPath(x - 12 * k + j * 8 * k, y - 10 * k, 3 * k); ctx.fillStyle = P.virus; ctx.fill(); ctx.strokeStyle = P.virusEdge; ctx.lineWidth = 0.8 * k; ctx.stroke(); }
+      ctx.beginPath(); ctx.arc(x, y, 16 * k, -Math.PI / 2, -Math.PI / 2 + TAU * inf.t / 60); ctx.strokeStyle = 'rgba(194,65,59,.5)'; ctx.lineWidth = 2 * k; ctx.stroke();
+      hit({ x, y, r: 16 * k, act: 'infection', obj: inf, tip: '<b>Viral genome</b> — hijacking your ribosomes. Click to destroy (4 ATP).' });
+    }
+    // ---- membrane: lipid bilayer
+    cellPath(-2.5 * k, t); ctx.strokeStyle = P.memBand; ctx.lineWidth = 6 * k; ctx.stroke();
+    glow(P.mem, 10);
+    cellPath(0.5 * k, t); ctx.strokeStyle = P.mem; ctx.lineWidth = 1.3 * k; ctx.stroke();
+    cellPath(-5.5 * k, t); ctx.lineWidth = 1 * k; ctx.stroke(); noGlow();
+    if (z >= 1.6) { // phospholipid heads become visible
+      ctx.fillStyle = P.memHead;
+      const step = 3.4 * k / R;
+      for (const off of [0.5 * k, -5.5 * k]) for (let a = 0; a < TAU; a += step) {
+        const rr = R * memR(a, t) + off, x = cx + Math.cos(a) * rr, y = cy + Math.sin(a) * rr;
+        if (!visible(x, y, 5)) continue;
+        ctx.beginPath(); ctx.arc(x, y, 1.25 * k, 0, TAU); ctx.fill();
       }
+    }
+    { const p = polar(-Math.PI / 2, 1); label(p.x, p.y - 12 * k, 'Plasma membrane'); }
+    // transmembrane proteins
+    const tm = (kind, color, info, tip) => {
+      membraneSlots(kind).forEach((a, i) => {
+        const p = polar(a, memR(a, t)), q = { x: p.x - Math.cos(a) * 2.5 * k, y: p.y - Math.sin(a) * 2.5 * k };
+        ctx.save(); ctx.translate(q.x, q.y); ctx.rotate(a);
+        glow(color, 8); ctx.fillStyle = color;
+        capsule(-7 * k, -4.2 * k, 14 * k, 3.8 * k); ctx.fill(); capsule(-7 * k, 0.4 * k, 14 * k, 3.8 * k); ctx.fill(); noGlow();
+        ctx.restore();
+        hit({ x: q.x, y: q.y, r: 8 * k, info, tip });
+        if (i === 0) label(q.x + Math.cos(a) * 16 * k, q.y + Math.sin(a) * 16 * k, CY.INFO[info].name);
+      });
     };
-    blob('lyso', '#e7d6c4', '#8b5a2b', 7, '<b>Lysosome</b> — digests viruses.');
-    blob('perox', '#cdeed7', '#1f8a5b', 6, '<b>Peroxisome</b> — catalase removes H₂O₂.');
-    ctx.fillStyle = '#3b5fb8';
-    for (let i = 0; i < Math.min(S.b.ribo, 60); i++) { const p = organellePos('ribo', i); ctx.beginPath(); ctx.arc(p.x, p.y, 3, 0, TAU); ctx.fill(); ctx.beginPath(); ctx.arc(p.x + 2.8, p.y + 2.2, 2, 0, TAU); ctx.fill(); }
-    { const p = organellePos('ribo', 0); UI.hits.push({ x: p.x, y: p.y, r: 7, tip: `<b>Ribosomes ×${S.b.ribo}</b> — translate mRNA.` }); }
-    // membrane proteins
-    const mp = (kind, color, tip) => {
-      for (const a of membraneSlots(kind)) {
-        const p = polar(a, memR(a, t)); ctx.save(); ctx.translate(p.x, p.y); ctx.rotate(a);
-        ctx.fillStyle = color; ctx.fillRect(-5, -4, 10, 3); ctx.fillRect(-5, 1, 10, 3); ctx.restore();
-        UI.hits.push({ x: p.x, y: p.y, r: 7, tip });
-      }
-    };
-    mp('glut', '#c98a10', '<b>GLUT transporter</b> — lets glucose in.');
-    mp('aat', '#8a45c2', '<b>Amino-acid transporter</b>');
-    mp('ent', '#d0467a', '<b>Nucleoside transporter</b>');
+    tm('glut', '#c98a10', 'glut', '<b>GLUT transporter</b> — lets glucose in.');
+    tm('aat', '#8a45c2', 'aat', '<b>Amino-acid transporter</b>');
+    tm('ent', '#d0467a', 'ent', '<b>Nucleoside transporter</b>');
     membraneSlots('receptor').forEach((a, i) => {
       const sig = S.signals[i], p = polar(a, memR(a, t));
       ctx.save(); ctx.translate(p.x, p.y); ctx.rotate(a + Math.PI / 2);
-      ctx.strokeStyle = sig ? CY.CASCADES[sig.type].color : '#2f8f5b'; ctx.lineWidth = 2.6;
-      ctx.beginPath(); ctx.moveTo(0, 6); ctx.lineTo(0, -5); ctx.lineTo(-5, -11); ctx.moveTo(0, -5); ctx.lineTo(5, -11); ctx.stroke();
-      if (sig) { ctx.fillStyle = CY.CASCADES[sig.type].color; ctx.beginPath(); ctx.arc(0, -14, 4 + Math.sin(t * 6), 0, TAU); ctx.fill(); ctx.beginPath(); ctx.arc(0, -14, 10 + 3 * Math.sin(t * 6), 0, TAU); ctx.strokeStyle = CY.CASCADES[sig.type].color + '66'; ctx.stroke(); }
+      const col = sig ? CY.CASCADES[sig.type].color : '#2f8f5b';
+      glow(col, 10); ctx.strokeStyle = col; ctx.lineWidth = 2.6 * k; ctx.lineCap = 'round';
+      ctx.beginPath(); ctx.moveTo(0, 8 * k); ctx.lineTo(0, -5 * k); ctx.lineTo(-5 * k, -12 * k); ctx.moveTo(0, -5 * k); ctx.lineTo(5 * k, -12 * k); ctx.stroke(); noGlow(); ctx.lineCap = 'butt';
+      if (sig) { ctx.fillStyle = col; ctx.beginPath(); ctx.arc(0, -15 * k, (4 + Math.sin(t * 6)) * k, 0, TAU); ctx.fill(); ctx.beginPath(); ctx.arc(0, -15 * k, (11 + 3 * Math.sin(t * 6)) * k, 0, TAU); ctx.strokeStyle = col + '66'; ctx.lineWidth = 1.5 * k; ctx.stroke(); }
       ctx.restore();
-      UI.hits.push({ x: p.x, y: p.y, r: 14, act: sig ? 'signal:' + i : null, tip: sig ? `<b>${CY.CASCADES[sig.type].name} bound!</b> Click to relay the signal.` : '<b>Receptor</b> — waiting for a ligand.' });
+      hit({ x: p.x, y: p.y, r: 14 * k, act: sig ? 'signal:' + i : null, info: 'receptor', tip: sig ? `<b>${CY.CASCADES[sig.type].name} bound!</b> Click to relay the signal.` : '<b>Receptor</b> — waiting for a ligand.' });
+      if (i === 0) label(p.x + Math.cos(a) * 22 * k, p.y + Math.sin(a) * 22 * k, 'Receptor');
     });
-    // infections
-    for (const inf of S.infections) {
-      const x = cx + inf.x * R, y = cy + inf.y * R;
-      ctx.beginPath(); for (let i = 0; i <= 20; i++) { const u = i / 20; ctx.lineTo(x - 12 + u * 24, y + Math.sin(u * 12 + t * 4 + inf.wob) * 4); }
-      ctx.strokeStyle = '#c2413b'; ctx.lineWidth = 2.6; ctx.stroke();
-      ctx.beginPath(); ctx.arc(x, y, 15, -Math.PI / 2, -Math.PI / 2 + TAU * inf.t / 60); ctx.strokeStyle = 'rgba(194,65,59,.5)'; ctx.lineWidth = 2; ctx.stroke();
-      UI.hits.push({ x, y, r: 16, act: 'infection', obj: inf, tip: '<b>Viral genome</b> — click to destroy (4 ATP).' });
+    // ---- lucky vesicle
+    if (S.golden) {
+      const gv = S.golden, x = cx + gv.x * R, y = cy + gv.y * R, r = (8 + 1.5 * Math.sin(t * 5)) * k;
+      const gg = ctx.createRadialGradient(x, y, 0, x, y, r * 3);
+      gg.addColorStop(0, 'rgba(255,215,64,0.9)'); gg.addColorStop(0.35, 'rgba(255,190,40,0.45)'); gg.addColorStop(1, 'rgba(255,190,40,0)');
+      ctx.fillStyle = gg; ctx.beginPath(); ctx.arc(x, y, r * 3, 0, TAU); ctx.fill();
+      ctx.save(); ctx.translate(x, y); ctx.rotate(t);
+      ctx.strokeStyle = 'rgba(255,230,120,0.9)'; ctx.lineWidth = 1.4 * k;
+      for (let i = 0; i < 8; i++) { const a = i * TAU / 8; ctx.beginPath(); ctx.moveTo(Math.cos(a) * r * 1.2, Math.sin(a) * r * 1.2); ctx.lineTo(Math.cos(a) * r * 2, Math.sin(a) * r * 2); ctx.stroke(); }
+      ctx.restore();
+      ctx.beginPath(); ctx.arc(x, y, r, 0, TAU); ctx.fillStyle = '#ffd54a'; ctx.fill(); ctx.strokeStyle = '#c98a10'; ctx.lineWidth = 1.5 * k; ctx.stroke();
+      hit({ x, y, r: r * 2.2, act: 'golden', tip: '<b>✨ Lucky vesicle!</b> Click it before it fades.' });
     }
-    // virions
+    // ---- virions outside
     for (const v of S.virions) {
-      const p = polar(v.a, v.d), r = 9;
+      const p = polar(v.a, v.d), r = 9 * k;
       ctx.save(); ctx.translate(p.x, p.y); ctx.rotate(v.rot * 0.6);
-      ctx.strokeStyle = '#c2413b'; ctx.lineWidth = 1.5;
-      for (let i = 0; i < 6; i++) { const a = i * TAU / 6; ctx.beginPath(); ctx.moveTo(Math.cos(a) * r, Math.sin(a) * r); ctx.lineTo(Math.cos(a) * (r + 5), Math.sin(a) * (r + 5)); ctx.stroke(); }
-      hexPath(0, 0, r); ctx.fillStyle = '#f2a7a2'; ctx.fill(); ctx.stroke(); ctx.restore();
-      UI.hits.push({ x: p.x, y: p.y, r: 17, act: 'virion', obj: v, tip: '<b>Virus</b> — click to destroy it before it enters (1 ATP).' });
+      glow(P.virus, 12);
+      ctx.strokeStyle = P.virusEdge; ctx.lineWidth = 1.3 * k;
+      for (let i = 0; i < 12; i++) { const a = i * TAU / 12; ctx.beginPath(); ctx.moveTo(Math.cos(a) * r, Math.sin(a) * r); ctx.lineTo(Math.cos(a) * (r + 5 * k), Math.sin(a) * (r + 5 * k)); ctx.stroke(); ctx.beginPath(); ctx.arc(Math.cos(a) * (r + 6 * k), Math.sin(a) * (r + 6 * k), 1.4 * k, 0, TAU); ctx.fillStyle = P.virusEdge; ctx.fill(); }
+      hexPath(0, 0, r); ctx.fillStyle = P.virus; ctx.fill(); ctx.stroke(); noGlow();
+      ctx.beginPath(); for (let i = 0; i < 6; i += 2) { const a = i * TAU / 6; ctx.moveTo(0, 0); ctx.lineTo(Math.cos(a) * r, Math.sin(a) * r); } ctx.lineWidth = 0.8 * k; ctx.stroke();
+      ctx.restore();
+      hit({ x: p.x, y: p.y, r: 17 * k, act: 'virion', obj: v, tip: '<b>Virus</b> — click to destroy it before it enters (1 ATP).' });
     }
-    // particles
+    // ---- particles
     const rr = rates();
     if (particles.length < 160) {
       const gl = membraneSlots('glut');
       if (gl.length && Math.random() < rr.glyco * fdt * 0.7) {
         const a = pick(gl), p = polar(a, 1), q = polar(a + rand(-0.3, 0.3), rand(0.45, 0.8));
-        particles.push({ x: p.x, y: p.y, vx: (q.x - p.x) * 0.5, vy: (q.y - p.y) * 0.5, life: 2, max: 2, color: '#c98a10', r: 2.5, hex: true });
+        particles.push({ x: p.x, y: p.y, vx: (q.x - p.x) * 0.5, vy: (q.y - p.y) * 0.5, life: 2, max: 2, color: '#c98a10', r: 2.4 * k, hex: true });
       }
       if (respiring && Math.random() < rr.resp * fdt * 0.6) {
         const p = organellePos('mito', Math.floor(Math.random() * Math.min(S.b.mito, 30))), a = rand(0, TAU);
-        particles.push({ x: p.x, y: p.y, vx: Math.cos(a) * 25, vy: Math.sin(a) * 25, life: 1.2, max: 1.2, color: '#1f9d8a', r: 2.2 });
+        particles.push({ x: p.x, y: p.y, vx: Math.cos(a) * 25, vy: Math.sin(a) * 25, life: 1.2, max: 1.2, color: P.glow ? '#5fffe0' : '#1f9d8a', r: 2.2 * k });
       }
     }
     for (const p of particles) {
@@ -615,44 +910,64 @@
     }
     ctx.globalAlpha = 1;
     for (let i = particles.length - 1; i >= 0; i--) if (particles[i].life <= 0) particles.splice(i, 1);
-    if (UI.hover) { ctx.beginPath(); ctx.arc(UI.hover.x, UI.hover.y, UI.hover.r + 2, 0, TAU); ctx.strokeStyle = 'rgba(27,35,53,.35)'; ctx.lineWidth = 1; ctx.stroke(); }
+    // ---- labels (constant screen size)
+    if (labels.length) {
+      ctx.font = `600 ${11 / z}px system-ui, sans-serif`; ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; ctx.lineJoin = 'round';
+      for (const L of labels) { ctx.lineWidth = 3 / z; ctx.strokeStyle = P.halo; ctx.strokeText(L.text, L.x, L.y); ctx.fillStyle = P.text; ctx.fillText(L.text, L.x, L.y); }
+    }
+    if (UI.hover) { ctx.beginPath(); ctx.arc(UI.hover.x, UI.hover.y, UI.hover.r + 2 / z, 0, TAU); ctx.strokeStyle = P.glow ? 'rgba(255,255,255,.6)' : 'rgba(27,35,53,.4)'; ctx.lineWidth = 1.2 / z; ctx.stroke(); }
+    ctx.setTransform(DPR, 0, 0, DPR, 0, 0);
+    const zl = $('#zoom-level'); if (zl) zl.textContent = `${(z * 400).toFixed(0)}×`;
   }
-  function hitAt(ev) {
-    const r = cv.getBoundingClientRect(), x = ev.clientX - r.left, y = ev.clientY - r.top;
-    let best = null, bd = Infinity, low = null;
+
+  function hitAt(sx, sy) {
+    const w = toWorld(sx, sy);
+    let best = null, bd = Infinity, low = null, lowRank = 0;
     for (const h of UI.hits || []) {
-      const d = Math.hypot(h.x - x, h.y - y);
-      if (d > h.r) continue;
-      if (h.low) { low = h; continue; }
-      const sc = d - (h.act ? 100 : 0);
+      const d = Math.hypot(h.x - w.x, h.y - w.y);
+      if (d > Math.max(h.r, 7 / cam.z)) continue;
+      if (h.low) { if (h.low > lowRank || !low) { low = h; lowRank = h.low; } continue; }
+      const sc = d - (h.act ? 1000 : 0);
       if (sc < bd) { bd = sc; best = h; }
     }
     return best || low;
   }
-  function onCanvasClick(ev) {
+  function canvasClick(sx, sy) {
     if (CY.puzzleOpen()) return;
-    const h = hitAt(ev); if (!h || !h.act) return;
+    const h = hitAt(sx, sy); if (!h) return;
+    if (!h.act) { if (h.info) showInspect(h.info); return; }
     if (h.act === 'virion') {
       if (S.res.atp < 1) return toast('Need 1 ATP.', 'bad');
-      S.res.atp -= 1; S.virions = S.virions.filter((v) => v !== h.obj); S.stats.viruses++; spawnBurst(h.x, h.y, '#c2413b', 12);
+      S.res.atp -= 1; S.virions = S.virions.filter((v) => v !== h.obj); S.stats.viruses++; spawnBurst(h.x, h.y, '#c2413b', 12); CY.sfx('click');
     } else if (h.act === 'infection') {
       if (S.res.atp < 4) return toast('Need 4 ATP.', 'bad');
-      S.res.atp -= 4; S.infections = S.infections.filter((v) => v !== h.obj); S.stats.viruses++; spawnBurst(h.x, h.y, '#c2413b', 14); UI.dirty = true;
-    } else if (h.act === 'repair') runRepair();
+      S.res.atp -= 4; S.infections = S.infections.filter((v) => v !== h.obj); S.stats.viruses++; spawnBurst(h.x, h.y, '#c2413b', 14); CY.sfx('click'); UI.dirty = true;
+    } else if (h.act === 'golden') catchGolden(h.x, h.y);
+    else if (h.act === 'repair') runRepair();
     else if (h.act === 'respire') runRespire();
     else if (h.act.startsWith('signal:')) runSignal(+h.act.split(':')[1]);
   }
-  function onCanvasMove(ev) {
-    const h = hitAt(ev);
+  function hover(sx, sy, cxp, cyp) {
+    const h = hitAt(sx, sy);
     UI.hover = h && !h.low ? h : null;
-    cv.style.cursor = h && h.act ? 'pointer' : 'default';
-    if (h) showTip(h.tip, ev.clientX, ev.clientY); else hideTip();
+    cv.style.cursor = h && h.act ? 'pointer' : h && h.info ? 'help' : 'grab';
+    if (h) showTip(h.tip + (h.act ? '' : h.info ? '<br><small class="muted">Click to inspect</small>' : ''), cxp, cyp); else hideTip();
+  }
+  function showInspect(key) {
+    const I = CY.INFO[key]; if (!I) return;
+    S.meta.inspected = S.meta.inspected || {}; S.meta.inspected[key] = true;
+    const count = { mito: S.b.mito, ribo: S.b.ribo, rer: S.b.rer, golgi: S.b.golgi, lyso: S.b.lyso, perox: S.b.perox, glut: S.b.glut, aat: S.b.aat, ent: S.b.ent, receptor: S.b.receptor }[key];
+    const el = $('#inspect');
+    el.innerHTML = `<div class="row between"><b>${I.icon} ${esc(I.name)}</b><button class="btn sm" data-act="closeInspect">✕</button></div>
+      ${I.size ? `<div class="muted small">📏 ${esc(I.size)}${count != null ? ` · you have ${count}` : ''}</div>` : count != null ? `<div class="muted small">You have ${count}</div>` : ''}
+      <p>${esc(I.text)}</p><p class="fact">💡 ${esc(I.fact)}</p>`;
+    el.hidden = false; CY.sfx('click');
   }
 
   /* =====================================================================
      UI
      ===================================================================== */
-  const TABS = [['cell', '🧫 Cell'], ['genes', '🧬 Genes'], ['alleles', '🎲 Alleles'], ['school', '🧠 Cell School'], ['learning', '📈 Learning'], ['stats', '📊 Stats'], ['options', '⚙️ Options']];
+  const TABS = [['cell', '🧫 Cell'], ['genes', '🧬 Genes'], ['alleles', '🎲 Alleles'], ['school', '🧠 Cell School'], ['learning', '📈 Learning'], ['ach', '🏆 Achievements'], ['stats', '📊 Stats'], ['options', '⚙️ Options']];
   function renderTabs() {
     const due = CY.School.dueCount();
     $('#tabs').innerHTML = TABS.map(([id, l]) => {
@@ -684,6 +999,7 @@
     }).join('');
     const st = [];
     if (S.resp > 0) st.push(`<span class="tag good">🔋 Respiring ${Math.ceil(S.resp)} s</span>`);
+    if (S.buffs.frenzy > 0) st.push(`<span class="tag good">✨ ATP frenzy ${Math.ceil(S.buffs.frenzy)} s</span>`);
     if (S.buffs.insulin > 0) st.push(`<span class="tag good">Insulin ${Math.ceil(S.buffs.insulin)} s</span>`);
     if (S.buffs.egf > 0) st.push(`<span class="tag good">EGF ${Math.ceil(S.buffs.egf)} s</span>`);
     if (S.buffs.ifn > 0) st.push(`<span class="tag good">Antiviral ${Math.ceil(S.buffs.ifn)} s</span>`);
@@ -791,10 +1107,15 @@
       ${row('Cell School answers', `${q.correct}/${q.answered} correct · ${q.rounds} rounds · ${q.perfect} perfect`)}${row('Insight earned (all time)', fmt(T.insight))}
       ${row('Mutagen earned / alleles rolled', fmt(T.mutagen) + ' / ' + S.meta.rolls)}</table></section>`;
   }
+  function renderAch() {
+    const got = CY.ACHIEVEMENTS.filter((a) => S.meta.ach[a.id]).length;
+    return `<section class="panel"><h3>🏆 Achievements <span class="spacer"></span><small>${got}/${CY.ACHIEVEMENTS.length} · bonus <b class="c-good">+${got * 2}%</b> ATP &amp; protein</small></h3>
+      <div class="achgrid">${CY.ACHIEVEMENTS.map((a) => `<div class="ach ${S.meta.ach[a.id] ? 'got' : ''}"><div class="ai">${a.icon}</div><div><b>${esc(a.name)}</b><div class="note">${esc(a.desc)}</div></div></div>`).join('')}</div></section>`;
+  }
   function renderOptions() {
     return `<section class="panel"><h3>⚙️ Options</h3><div class="row wrap">
       <button class="btn" data-act="save">💾 Save now</button><button class="btn" data-act="export">📤 Export save</button><button class="btn" data-act="import">📥 Import save</button>
-      <button class="btn" data-act="toggleNews">${S.meta.opts.news ? '🗞 Hide' : '🗞 Show'} news ticker</button><button class="btn" data-act="help">❓ How to play</button>
+      <button class="btn" data-act="toggleNews">${S.meta.opts.news ? '🗞 Hide' : '🗞 Show'} news ticker</button><button class="btn" data-act="toggleSound">${S.meta.opts.sound ? '🔇 Mute' : '🔊 Unmute'} sounds</button><button class="btn" data-act="help">❓ How to play</button>
       <button class="btn danger" data-act="wipe">🗑 Hard reset</button></div>
       <textarea id="savebox" class="savebox" placeholder="Exported save appears here — paste a save here and press Import."></textarea>
       <p class="note">The game auto-saves every 15 s. While you are away, your automation genes keep working for up to 8 hours.</p></section>`;
@@ -811,6 +1132,7 @@
     else if (UI.tab === 'alleles') html = renderAlleles();
     else if (UI.tab === 'school') html = UI.round ? CY.School.renderRound(UI.round) : CY.School.renderHome();
     else if (UI.tab === 'learning') html = CY.School.renderLearning(UI.learnFilter);
+    else if (UI.tab === 'ach') html = renderAch();
     else if (UI.tab === 'stats') html = renderStats();
     else if (UI.tab === 'options') html = renderOptions();
     const keep = UI.tab === 'options' ? $('#savebox')?.value : null;
@@ -884,6 +1206,10 @@
       import: () => { try { const raw = decodeURIComponent(escape(atob($('#savebox').value.trim()))); JSON.parse(raw); localStorage.setItem(SAVE_KEY, raw); S = load(); toast('📥 Save imported.', 'good'); } catch (e) { toast('That does not look like a valid save.', 'bad'); } },
       toggleNews: () => { S.meta.opts.news = !S.meta.opts.news; $('#news').hidden = !S.meta.opts.news; },
       help: showHelp,
+      toggleSound: () => { S.meta.opts.sound = !S.meta.opts.sound; },
+      zoomIn: () => CY.zoom(1.5), zoomOut: () => CY.zoom(1 / 1.5), zoomReset: () => CY.zoomReset(),
+      stain: () => { S.meta.opts.stain = S.meta.opts.stain === 'fluo' ? 'normal' : 'fluo'; if (S.meta.opts.stain === 'fluo') S.meta.seenFluo = true; $('#btn-stain').classList.toggle('on', S.meta.opts.stain === 'fluo'); },
+      closeInspect: () => { $('#inspect').hidden = true; },
       wipe: () => showModal(`<h2>Hard reset?</h2><p>This deletes everything: your cell, genes, alleles and Cell School progress.</p><div class="row center-row"><button class="btn" data-act="closeModal">Cancel</button><button class="btn danger" data-act="wipeYes">Delete everything</button></div>`),
       wipeYes: () => { localStorage.removeItem(SAVE_KEY); S = newRun(newMeta()); closeModal(); UI.tab = 'cell'; UI.round = null; showHelp(); },
     };
@@ -913,6 +1239,7 @@
       m.totals = Object.assign(newMeta().totals, d.meta.totals);
       m.quiz = Object.assign(newMeta().quiz, d.meta.quiz);
       m.opts = Object.assign(newMeta().opts, d.meta.opts);
+      m.ach = Object.assign({}, d.meta.ach);
       const base = newRun(m);
       for (const k of Object.keys(base)) {
         if (k === 'meta' || d[k] === undefined) continue;
@@ -960,6 +1287,7 @@
     const fresh = !S;
     if (fresh) S = newRun(newMeta()); else offline();
     $('#news').hidden = !S.meta.opts.news;
+    $('#btn-stain').classList.toggle('on', S.meta.opts.stain === 'fluo');
     $('#news-text').addEventListener('animationend', nextNews);
     nextNews();
     renderView(); renderHeader();
