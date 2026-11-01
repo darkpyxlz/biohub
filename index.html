@@ -1,85 +1,47 @@
 <!doctype html>
-<html lang="en">
+<html lang="en" data-theme="light">
 <head>
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Cytos — Run a Living Cell</title>
-<link rel="stylesheet" href="css/style.css">
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Cytos — Cell Biology Idle Game</title>
+  <meta name="description" content="An incremental cell-biology game: express your genes, build organelles, run the electron transport chain, fight viruses, replicate and evolve — while learning how cells really work." />
+  <link rel="stylesheet" href="css/style.css" />
 </head>
 <body>
-<header id="topbar">
-  <div class="brand"><span class="logo">◉</span> CYTOS <small>an incremental cell</small></div>
-  <div class="topstats">
-    <span data-tip="Each successful mitosis advances the generation. Later generations face harsher environments.">Gen <b id="ts-gen">0</b></span>
-    <span data-tip="Daughter cells in your tissue. Each slowly contributes Gene Points (GP).">Colony <b id="ts-colony">1</b></span>
-    <span data-tip="Gene Points — spend them in the Evolution tab. They survive the death of a cell.">🧬 GP <b id="ts-gp">0</b></span>
-    <span data-tip="Time alive this lineage">⏱ <b id="ts-time">0:00</b></span>
-  </div>
-  <div class="topbtns">
-    <button id="btn-pause" data-tip="Pause / resume (Space)">⏸</button>
-    <button id="btn-speed" data-tip="Simulation speed">1×</button>
-    <button id="btn-help" data-tip="How to play">?</button>
-    <button id="btn-save" data-tip="Save now (auto-saves every 15s)">💾</button>
-    <button id="btn-reset" data-tip="Wipe all progress">⟲</button>
-  </div>
-</header>
+  <div id="news" class="news"><span id="news-text"></span></div>
+  <header class="top">
+    <div class="brand">🧫 Cytos</div>
+    <div class="headline">You have <b id="h-atp" class="c-atp">0 ATP</b> in your cell.</div>
+    <div class="subline" id="h-rate">&nbsp;</div>
+    <div class="headline2">You have <b id="h-insight" class="c-insight">0</b> 🧠 Insight<span id="h-mut"></span></div>
+  </header>
+  <nav class="tabs" id="tabs"></nav>
+  <div class="goal" id="goal"></div>
 
-<main id="layout">
-  <aside id="left" class="panel">
-    <h3>Metabolites</h3>
-    <div id="res-list"></div>
-    <h3>Vitals</h3>
-    <div id="vitals"></div>
-    <h3>Environment</h3>
-    <div id="envbox"></div>
-  </aside>
-
-  <section id="center">
-    <div id="stage">
-      <canvas id="cv"></canvas>
-      <div id="banner" class="hidden"></div>
-      <div id="paused-overlay" class="hidden">PAUSED</div>
-    </div>
-    <div id="lower">
-      <div id="cyclebox" class="panel">
-        <div class="cycle-head">
-          <h3>Cell cycle</h3>
-          <span id="cycle-status"></span>
-        </div>
-        <div id="cycle-phases"></div>
-        <div class="bar big"><div id="cycle-bar"></div></div>
-        <div id="cycle-req"></div>
-      </div>
-      <div id="signalbox" class="panel">
-        <h3>Signal transduction <small id="sig-slots"></small></h3>
-        <div id="cascades"><div class="muted">No ligands bound. Receptors on the membrane catch passing signals.</div></div>
+  <main>
+    <div id="view-cell" class="view">
+      <div class="cellgrid">
+        <section class="panel col" id="p-proc"></section>
+        <section class="panel stagepanel">
+          <div class="stage"><canvas id="cv"></canvas></div>
+          <div id="res-chips" class="chips"></div>
+          <div id="status-tags" class="row wrap status"></div>
+        </section>
+        <section class="panel col" id="p-build"></section>
       </div>
     </div>
-  </section>
+    <div id="view-other" class="view" hidden></div>
+  </main>
 
-  <aside id="right" class="panel">
-    <div id="objective"></div>
-    <nav id="tabs">
-      <button data-tab="build" class="active">Build</button>
-      <button data-tab="enzymes">Enzymes</button>
-      <button data-tab="process">Processes</button>
-      <button data-tab="evolve">Evolution</button>
-      <button data-tab="log">Journal</button>
-    </nav>
-    <div id="tab-build" class="tab active"></div>
-    <div id="tab-enzymes" class="tab"></div>
-    <div id="tab-process" class="tab"></div>
-    <div id="tab-evolve" class="tab"></div>
-    <div id="tab-log" class="tab"><div id="log"></div></div>
-  </aside>
-</main>
+  <div id="toasts"></div>
+  <div id="tooltip" hidden></div>
+  <div id="modal" hidden></div>
+  <div id="puzzle" hidden></div>
 
-<div id="tooltip" class="hidden"></div>
-
-<div id="modal" class="hidden">
-  <div class="modal-card" id="modal-card"></div>
-</div>
-
-<script src="js/game.js"></script>
+  <script src="js/data.js"></script>
+  <script src="js/puzzles.js"></script>
+  <script src="js/quizbank.js"></script>
+  <script src="js/quiz.js"></script>
+  <script src="js/game.js"></script>
 </body>
 </html>

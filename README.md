@@ -1,26 +1,25 @@
-# Cytos — run a living cell
+# 🧫 Cytos — a cell-biology idle game
 
-An incremental / idle biology game. **You are the cell.** Keep the chemistry of life running: import nutrients, make ATP, build proteins, relay signals, guard your genome, fight off viruses, and divide.
+You are a cell. Express your genes, build organelles, run the electron transport chain, relay signals, repair your DNA, fight off viruses and replicate. Every process is a **drag-and-drop biology puzzle**, so you need to know how a cell really works to play it well.
 
-**Play:** open `index.html` in a browser. There's no build step and nothing to install. It also works on GitHub Pages.
+**Play:** open `index.html` in a browser, or serve the folder with `python3 -m http.server`. There is no build step.
 
-## Cellular processes
+## How it plays
 
-| System | What you do |
-|---|---|
-| **Respiration** | GLUT transporters import glucose → glycolysis (+2 ATP, pyruvate) → mitochondria burn pyruvate with O₂ (~14 ATP). During hypoxia, pyruvate is fermented to lactate, and too much lactate acidifies the cell. |
-| **Biosynthesis** | Ribosomes translate amino acids into protein. The pentose phosphate pathway makes nucleotides, and fatty-acid synthesis turns pyruvate into lipids. You can switch each pathway on or off in the *Processes* tab. |
-| **Signalling** | Ligands (EGF, insulin, adrenaline, interferon) bind your receptors. Click *Phosphorylate* to push each signal down its real kinase cascade (e.g. EGFR → Ras → Raf → MEK → ERK) before it decays. |
-| **DNA repair** | ROS from mitochondria, UV and replication errors cause lesions. Click them in the nucleus, or research BER / NER / MMR / HR. Lesions left unrepaired become mutations, and too many trigger p53 apoptosis. |
-| **Defence** | Click virions to block fusion, and click viral RNA inside the cell to degrade it. Lysosomes, RIG-I, IFITM and interferon defend automatically. |
-| **Replication** | Cell cycle G1 (grow + mitogen) → S (copy DNA) → G2 (damage checkpoint) → M (mitosis). Each division grows your colony and earns 🧬 Gene Points. |
-| **Evolution** | Gene Points buy permanent upgrades that survive the death of a cell. When a cell dies, a new lineage begins. |
-
-Random events include UV bursts, hypoxia, famine, heat shock (misfolded proteins), osmotic shock, viral waves and nutrient blooms. Hover over anything in the game for biology notes.
-
-Progress auto-saves to `localStorage`. Press Space to pause.
+- **Gene expression.** *Transcription* has three steps: place TFIID and RNA polymerase II on the promoter, pair RNA bases with the template (U, not T!), then cap, splice and polyadenylate the transcript. *Translation*: match tRNA anticodons to mRNA codons and end with a release factor on the stop codon. A perfect puzzle gives bonus yield.
+- **Building.** Each organelle or transporter needs a protein sent to the right compartment by its signal sequence: NLS → nucleus, MTS → mitochondrion, SKL → peroxisome, M6P → lysosome, signal peptide + TM helices → plasma membrane, and so on.
+- **Respiration.** Assemble Complex I → II → Q → III → cytochrome c → IV → ATP synthase on the inner membrane. Then sort glycolysis, the Krebs cycle and the other stages into the right locations. Your mitochondria respire for a while afterwards.
+- **Signalling.** Ligands (insulin, EGF, adrenaline, interferon) bind your receptors. Put each cascade in order (e.g. EGFR → Grb2/SOS → Ras → Raf → MEK → ERK) to get its effect.
+- **DNA repair.** ROS and UV damage your DNA, which lowers production. Match each lesion to its repair pathway: BER, NER, MMR, HR or NHEJ.
+- **Infection.** Click viruses before they get in, and destroy viral genomes inside the cell.
+- **Replication (prestige, about 20 minutes the first time).** Place the fork enzymes (topoisomerase, helicase, SSB, primase, polymerase, ligase), copy the template, then order the stages of mitosis. Dividing resets the cell but gives a permanent lineage bonus and **☢ Mutagen**.
+- **🎲 Alleles.** Spend Mutagen to roll a random gene variant for a locus, from Common to Legendary. A variant can carry strong boosts and sometimes harmful traits. Compare it with your current allele, then keep the old one or equip the new.
+- **🧠 Cell School.** Five-question rounds on organelles, metabolism, gene expression, signalling, the cell cycle and repair, and immunity. About 150 items use spaced repetition: an item needs 10 well-spaced correct answers to count as learned. **Insight is earned only here**, and it is the only currency for **🧬 Genes**, which automate processes slowly at first and faster with each level.
+- News ticker, objectives, stats, offline progress for automated genes (up to 8 h), and save export/import.
 
 ## Files
-- `index.html` — layout
-- `css/style.css` — styling
-- `js/game.js` — simulation, canvas rendering and UI
+- `js/data.js` — resources, structures, genes, allele traits, objectives, news
+- `js/puzzles.js` — drag-and-drop engine and the 8 biology puzzles
+- `js/quizbank.js`, `js/quiz.js` — Cell School questions and spaced repetition
+- `js/game.js` — simulation, automation, replication, alleles, canvas and UI
+- `css/style.css` — light theme
