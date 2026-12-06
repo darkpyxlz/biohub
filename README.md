@@ -19,6 +19,7 @@ You are a cell. Express your genes, build organelles, run the electron transport
 - **✨ Lucky vesicles** drift through the cytoplasm now and then. Catch one for an ATP frenzy, a protein windfall, a clean sweep of damage, a gene surge or even Mutagen.
 - **🏆 28 achievements**, each giving +2% ATP and protein, and a **⚡ speed bonus** for fast, perfect puzzles. Sound effects can be muted in Options.
 - News ticker, objectives, stats, offline progress for automated genes (up to 8 h), and save export/import.
+- **🪙 Coin shop.** Coins are earned only by learning in [Scibook](https://darkpyxlz.github.io/physbook/), and Cytos shares them with Meridian, ChemCorp and Firmament through `/wallet/coins.js` at the site root. Spend them on a nutrient bolus, a lucky-vesicle lure, growth-factor serum (×2 ATP for 15 minutes) or a mutagen vial (one per division). Coins never buy Insight, genes or Cell School progress. Without the wallet, for example when the page is opened from `file://`, the shop is hidden.
 
 ## Files
 - `js/data.js` — resources, structures, genes, allele traits, objectives, news

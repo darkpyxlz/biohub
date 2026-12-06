@@ -42,6 +42,7 @@
       quiz: { items: {}, stats: { rounds: 0, answered: 0, correct: 0, bestStreak: 0, perfect: 0 } },
       totals: { time: 0, atp: 0, protein: 0, puzzles: 0, perfect: 0, mutagen: 0, insight: 0, fast: 0, golden: 0 },
       ach: {}, inspected: {}, maxZoom: 1, seenFluo: false,
+      shop: { serum: 0, vialRep: -1 }, // coin shop: seconds of serum left; the division a mutagen vial was last bought in
       opts: { news: true, sound: true, stain: 'normal' }, savedAt: Date.now(),
     };
   }
@@ -75,8 +76,9 @@
   const lineage = () => 1 + 0.12 * S.meta.reps;
   const achMult = () => 1 + 0.02 * Object.keys(S.meta.ach || {}).length;
   const lesionPenalty = () => Math.max(0.5, 1 - 0.05 * S.lesions.length) * Math.max(0.6, 1 - 0.08 * S.infections.length);
-  function atpMult() { return lineage() * achMult() * lesionPenalty() * am('atp') * (1 + 0.15 * geneLv('hexokinase')); }
-  function proteinMult() { return am('protein') * (1 + 0.15 * geneLv('codon')) * (S.buffs.egf > 0 ? 1.5 : 1) * lesionPenalty() * lineage() * achMult(); }
+  const serumOn = () => S.meta.shop.serum > 0; // growth-factor serum from the coin shop
+  function atpMult() { return lineage() * achMult() * lesionPenalty() * am('atp') * (1 + 0.15 * geneLv('hexokinase')) * (serumOn() ? 2 : 1); }
+  function proteinMult() { return am('protein') * (1 + 0.15 * geneLv('codon')) * (S.buffs.egf > 0 ? 1.5 : 1) * lesionPenalty() * lineage() * achMult() * (serumOn() ? 1.5 : 1); }
   function capOf(id) {
     let c = CY.RES_BY_ID[id].cap;
     if (id === 'atp') c += 60 * S.b.mito;
@@ -93,7 +95,7 @@
     const frenzy = S.buffs.frenzy > 0 ? 3 : 1;
     const glyco = (0.25 + 0.35 * S.b.glut) * (S.buffs.insulin > 0 ? 2 : 1) * (S.buffs.famine > 0 ? 0.4 : 1) * frenzy;
     const resp = S.resp > 0 && S.buffs.hypoxia <= 0 ? 2 * S.b.mito * frenzy : 0;
-    const bloom = S.buffs.bloom > 0 ? 2 : 1;
+    const bloom = (S.buffs.bloom > 0 ? 2 : 1) * (serumOn() ? 2 : 1); // nutrient import: bloom event, growth-factor serum
     const drain = S.infections.length;
     return {
       atp: (glyco + resp) * atpMult(),
@@ -155,6 +157,7 @@
     if (r.protein) S.res.protein = Math.max(0, S.res.protein + r.protein * dt);
     if (S.resp > 0) S.resp = Math.max(0, S.resp - dt);
     for (const k in S.buffs) S.buffs[k] = Math.max(0, S.buffs[k] - dt);
+    if (S.meta.shop.serum > 0) S.meta.shop.serum = Math.max(0, S.meta.shop.serum - dt);
 
     stepAuto(dt);
     if (offline) return;
@@ -184,7 +187,8 @@
     }
   }
   function catchGolden(x, y) {
-    S.golden = null; S.meta.totals.golden++;
+    const bought = !!(S.golden && S.golden.bought); // a vesicle from the coin shop does not count towards the lucky-vesicle achievements
+    S.golden = null; if (!bought) S.meta.totals.golden++;
     spawnBurst(x, y, '#ffd54a', 30); CY.sfx('gold');
     const pool = [['frenzy', 30], ['protein', 25], ['mrna', 15], ['cleanse', S.lesions.length || S.infections.length ? 18 : 0], ['auto', 10], ['mutagen', S.meta.reps ? 4 : 0]];
     let tot = pool.reduce((a, p) => a + p[1], 0), r = Math.random() * tot, kind = 'frenzy';
@@ -968,6 +972,66 @@
      UI
      ===================================================================== */
   const TABS = [['cell', '🧫 Cell'], ['genes', '🧬 Genes'], ['alleles', '🎲 Alleles'], ['school', '🧠 Cell School'], ['learning', '📈 Learning'], ['ach', '🏆 Achievements'], ['stats', '📊 Stats'], ['options', '⚙️ Options']];
+  if (window.Coins) TABS.splice(TABS.length - 1, 0, ['coins', '🪙 Coin shop']);
+
+  /* ---------- coin shop ----------
+     Coins are earned only by learning in Scibook and kept in the wallet that every darkpyxlz game shares
+     (/wallet/coins.js). Nothing here sells Insight, genes, Cell School progress, divisions or achievements. */
+  const COIN_SHOP = [
+    { id: 'bolus', icon: '🧃', name: 'Nutrient bolus', price: 40,
+      desc: () => 'Fills your ATP, amino-acid and nucleotide stores to the brim.',
+      block: () => (room('atp') + room('aa') + room('nuc') < 0.25 * (capOf('atp') + capOf('aa') + capOf('nuc')) ? 'Your stores are already nearly full.' : ''),
+      apply: () => {
+        const g = { atp: room('atp'), aa: room('aa'), nuc: room('nuc') };
+        refund(g); // fills up to capacity without counting towards the ATP achievements
+        toast(`🧃 <b>Nutrient bolus:</b> +${fmt(g.atp)} ATP, +${fmt(g.aa)} amino acids, +${fmt(g.nuc)} nucleotides.`, 'good');
+      } },
+    { id: 'lure', icon: '✨', name: 'Lucky vesicle lure', price: 60,
+      desc: () => 'A lucky vesicle drifts into your cell for 20 s. Click it for a random bonus.',
+      block: () => (S.golden ? 'A lucky vesicle is already in your cell. Catch it first!' : ''),
+      apply: () => {
+        const a = rand(0, TAU), r = rand(0.45, 0.75);
+        S.golden = { x: Math.cos(a) * r, y: Math.sin(a) * r, vx: rand(-0.02, 0.02), vy: rand(-0.02, 0.02), life: 20, bought: true };
+        UI.tab = 'cell'; // vesicles are drawn and clickable only in the cell view
+        toast('✨ A lucky vesicle drifts in. Click it!', 'good');
+      } },
+    { id: 'serum', icon: '🧪', name: 'Growth-factor serum', price: 150,
+      desc: () => '15 minutes of ×2 ATP and nutrient import and ×1.5 protein. It keeps working through division and while you are away. Bank up to an hour.',
+      status: () => (S.meta.shop.serum > 0 ? fmtTime(S.meta.shop.serum) + ' left' : ''),
+      block: () => (S.meta.shop.serum > 45 * 60 ? 'You already have more than 45 minutes banked.' : ''),
+      apply: () => {
+        S.meta.shop.serum = Math.min(3600, S.meta.shop.serum + 900);
+        toast(`🧪 <b>Growth-factor serum:</b> ${fmtTime(S.meta.shop.serum)} of growth banked.`, 'good');
+      } },
+    { id: 'vial', icon: '☢', name: 'Mutagen vial', price: 250,
+      desc: () => `+${rollCost()} ☢ Mutagen, enough for one extra allele roll. One vial per division.`,
+      block: () => (!lociUnlocked() ? 'Replicate once to unlock your first gene locus.' : S.meta.shop.vialRep === S.meta.reps ? 'Bought this division. Divide again for another.' : ''),
+      apply: () => {
+        S.meta.mutagen += rollCost(); S.meta.shop.vialRep = S.meta.reps;
+        toast(`☢ <b>+${rollCost()} Mutagen.</b> Roll a new allele in 🎲 Alleles!`, 'good');
+      } },
+  ];
+  function buyCoinItem(id) {
+    const it = COIN_SHOP.find((x) => x.id === id); if (!it || !window.Coins) return;
+    const why = it.block(); if (why) { toast(why, 'bad'); return; }
+    if (!Coins.can(it.price)) { toast(`You need ${Coins.format(it.price)} coins. Earn them by learning in Scibook.`, 'bad'); return; }
+    // The wallet takes the coins first and gives them back if this returns false or throws.
+    const ok = Coins.purchase(it.price, it.name, () => { if (it.block()) return false; it.apply(); return true; });
+    if (ok) { save(); CY.sfx('gold'); }
+  }
+  function renderCoinShop() {
+    if (!window.Coins) return '<section class="panel"><h3>🪙 Coin shop</h3><p class="note">The shared coin wallet did not load.</p></section>';
+    const bal = Coins.balance();
+    const cards = COIN_SHOP.map((it) => {
+      const why = it.block(), st = it.status ? it.status() : '', ok = !why && bal >= it.price;
+      return `<div class="gcard"><div class="row between"><b>${it.icon} ${esc(it.name)}</b>${st ? `<span class="tag good">${esc(st)}</span>` : ''}</div>
+        <div class="note">${esc(it.desc())}</div>${why ? `<div class="note c-bad">${esc(why)}</div>` : ''}
+        <button class="btn ${ok ? 'primary' : ''}" data-act="coinBuy" data-id="${it.id}" ${ok ? '' : 'disabled'}>Buy · ${Coins.icon(14)} ${Coins.format(it.price)}</button></div>`;
+    }).join('');
+    return `<section class="panel"><h3>🪙 Coin shop <span class="spacer"></span><small>You have ${Coins.icon(14)} <b class="c-coin">${Coins.format(bal)}</b> coins</small></h3>
+      <p class="note">Coins are earned by learning in <a href="${esc(Coins.links.earn)}" target="_blank" rel="noopener">Scibook</a> and shared with Meridian, ChemCorp and Firmament. They never buy Insight, genes or Cell School progress, which still come only from learning here.</p>
+      <div class="upggrid">${cards}</div></section>`;
+  }
   function renderTabs() {
     const due = CY.School.dueCount();
     $('#tabs').innerHTML = TABS.map(([id, l]) => {
@@ -999,6 +1063,7 @@
     }).join('');
     const st = [];
     if (S.resp > 0) st.push(`<span class="tag good">🔋 Respiring ${Math.ceil(S.resp)} s</span>`);
+    if (S.meta.shop.serum > 0) st.push(`<span class="tag good">🧪 Serum ${fmtTime(S.meta.shop.serum)}</span>`);
     if (S.buffs.frenzy > 0) st.push(`<span class="tag good">✨ ATP frenzy ${Math.ceil(S.buffs.frenzy)} s</span>`);
     if (S.buffs.insulin > 0) st.push(`<span class="tag good">Insulin ${Math.ceil(S.buffs.insulin)} s</span>`);
     if (S.buffs.egf > 0) st.push(`<span class="tag good">EGF ${Math.ceil(S.buffs.egf)} s</span>`);
@@ -1134,6 +1199,7 @@
     else if (UI.tab === 'learning') html = CY.School.renderLearning(UI.learnFilter);
     else if (UI.tab === 'ach') html = renderAch();
     else if (UI.tab === 'stats') html = renderStats();
+    else if (UI.tab === 'coins') html = renderCoinShop();
     else if (UI.tab === 'options') html = renderOptions();
     const keep = UI.tab === 'options' ? $('#savebox')?.value : null;
     $('#view-other').innerHTML = html;
@@ -1201,6 +1267,7 @@
       schoolNext: () => { CY.School.next(UI.round); },
       schoolQuit: () => { UI.round = null; },
       learnFilter: () => { UI.learnFilter = d.f; },
+      coinBuy: () => buyCoinItem(d.id),
       save: () => { save(); toast('💾 Saved.', 'good'); },
       export: () => { save(); const s = btoa(unescape(encodeURIComponent(localStorage.getItem(SAVE_KEY)))); $('#savebox').value = s; navigator.clipboard?.writeText(s).then(() => toast('📋 Save copied to clipboard.', 'good')).catch(() => {}); },
       import: () => { try { const raw = decodeURIComponent(escape(atob($('#savebox').value.trim()))); JSON.parse(raw); localStorage.setItem(SAVE_KEY, raw); S = load(); toast('📥 Save imported.', 'good'); } catch (e) { toast('That does not look like a valid save.', 'bad'); } },
@@ -1210,7 +1277,7 @@
       zoomIn: () => CY.zoom(1.5), zoomOut: () => CY.zoom(1 / 1.5), zoomReset: () => CY.zoomReset(),
       stain: () => { S.meta.opts.stain = S.meta.opts.stain === 'fluo' ? 'normal' : 'fluo'; if (S.meta.opts.stain === 'fluo') S.meta.seenFluo = true; $('#btn-stain').classList.toggle('on', S.meta.opts.stain === 'fluo'); },
       closeInspect: () => { $('#inspect').hidden = true; },
-      wipe: () => showModal(`<h2>Hard reset?</h2><p>This deletes everything: your cell, genes, alleles and Cell School progress.</p><div class="row center-row"><button class="btn" data-act="closeModal">Cancel</button><button class="btn danger" data-act="wipeYes">Delete everything</button></div>`),
+      wipe: () => showModal(`<h2>Hard reset?</h2><p>This deletes everything: your cell, genes, alleles and Cell School progress.${window.Coins ? ' Your coins stay in the shared wallet, but what you bought with them is lost.' : ''}</p><div class="row center-row"><button class="btn" data-act="closeModal">Cancel</button><button class="btn danger" data-act="wipeYes">Delete everything</button></div>`),
       wipeYes: () => { localStorage.removeItem(SAVE_KEY); S = newRun(newMeta()); closeModal(); UI.tab = 'cell'; UI.round = null; showHelp(); },
     };
     if (A[a]) { A[a](); UI.dirty = true; renderView(); renderHeader(); }
@@ -1240,6 +1307,9 @@
       m.quiz = Object.assign(newMeta().quiz, d.meta.quiz);
       m.opts = Object.assign(newMeta().opts, d.meta.opts);
       m.ach = Object.assign({}, d.meta.ach);
+      m.shop = Object.assign(newMeta().shop, d.meta.shop);
+      m.shop.serum = clamp(+m.shop.serum || 0, 0, 3600);
+      if (!Number.isInteger(m.shop.vialRep)) m.shop.vialRep = -1;
       const base = newRun(m);
       for (const k of Object.keys(base)) {
         if (k === 'meta' || d[k] === undefined) continue;
@@ -1290,6 +1360,9 @@
     $('#btn-stain').classList.toggle('on', S.meta.opts.stain === 'fluo');
     $('#news-text').addEventListener('animationend', nextNews);
     nextNews();
+    const slot = $('#coin-slot');
+    if (window.Coins && slot) slot.appendChild(Coins.chip()); // mounted once: renderHeader never rewrites #coin-slot
+    if (window.Coins) Coins.on(() => { if (UI.tab === 'coins') UI.dirty = true; });
     renderView(); renderHeader();
     if (fresh) showHelp();
     if (S.meta.pending) showRollModal();
